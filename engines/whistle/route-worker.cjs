@@ -8,10 +8,11 @@ const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { readVerifiedCa } = require('./ca-integrity.cjs');
 const { createRewriteEngine, validHost } = require('./rewrite-rules.cjs');
 const { createResponsePreview } = require('./body-rewrite.cjs');
+const { createScriptBridge } = require('./script-bridge.cjs');
 if (process.platform !== 'win32') process.umask(0o077);
 const settings = JSON.parse(process.env.NETVERGE_MITM_WORKER_CONFIG || '{}');
 delete process.env.NETVERGE_MITM_WORKER_CONFIG;
-const { dataDir, port, hosts, targetPort, controlSecret } = settings;
+const { dataDir, port, hosts, targetPort, controlSecret, scriptBridgeSession } = settings;
 const validSecret = v => typeof v === 'string' && /^[A-Za-z0-9_-]{32}$/.test(v);
 if (!path.isAbsolute(dataDir || '') || !Number.isInteger(port) || port < 1024 || port > 65535 ||
     targetPort !== 443 || !Array.isArray(hosts) || !hosts.length || hosts.length > 64 ||
@@ -19,6 +20,10 @@ if (!path.isAbsolute(dataDir || '') || !Number.isInteger(port) || port < 1024 ||
   throw new Error('Invalid dynamic route configuration');
 }
 const allowed = new Set(hosts.map(host => host + ':443'));
+// Only the desktop-spawned development worker receives a private pipe
+// session. No HTTP request can access this object or trigger a script yet.
+const scriptBridge = scriptBridgeSession === undefined ? null :
+  createScriptBridge({ session: scriptBridgeSession, input: process.stdin, output: process.stdout });
 function strip(req, name) {
   delete req.headers[name];
   if (Array.isArray(req.rawHeaders)) {
@@ -387,7 +392,15 @@ denied.listen(0, '127.0.0.1', () => {
     catch (error) {
       return die(caReasons.get(error?.message) || 'CA_READ_OR_PARSE_ERROR');
     }
-    ready = true;
-    process.stdout.write('NETVERGE_MITM_READY ' + caDer + '\n');
+    const reportReady = () => {
+      ready = true;
+      process.stdout.write('NETVERGE_MITM_READY ' + caDer + '\n');
+    };
+    if (scriptBridge) {
+      scriptBridge.call({ op: 'ping' }).then(result => {
+        if (result?.protocol !== 1) return die('SCRIPT_BRIDGE_PROTOCOL');
+        reportReady();
+      }, () => die('SCRIPT_BRIDGE_HANDSHAKE'));
+    } else reportReady();
   }));
 });

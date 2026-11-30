@@ -123,6 +123,7 @@ pub(crate) async fn attach(launch: Launch, generation: u64, proof: Arc<OwnerSess
         enabled: launch.restore_enabled,
         launch,
         child: None,
+        script_bridge_alive: None,
         ca: None,
         recovery: RecoveryBudget::default(),
         revision: String::new(),

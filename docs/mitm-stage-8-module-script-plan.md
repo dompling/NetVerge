@@ -320,6 +320,17 @@ approved rules on unapproved edits, and compiling active module rewrites to
   maintain bounded one-use ticket state, cancel in-flight work on disconnect
   and serialize the final commit against current route/workspace generations.
   Native Windows regression tests required before that connection is enabled.
+- 8.7d2b: authenticated, bounded private child stdin/stdout RPC between the
+  desktop and the route worker. A fresh per-spawn random session and monotonic
+  message IDs isolate worker replacements; the real packaged desktop must
+  complete the ping handshake before reporting worker readiness. Native
+  prepare/accept/cancel dispatch reuses the existing request gate, holds at
+  most one short-lived ticket per worker, checks health/core and workspace
+  generation, and drops state on pipe close or worker stop. Frame cap 512 KiB,
+  fixed failure results, no network listener or frontend IPC. No guest runner
+  calls or request mutation yet; the next increment must connect only admitted
+  requests, handle cancellation and serialize actual forwarding against consent
+  changes. Unit and same-revision Windows packaged acceptance required.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

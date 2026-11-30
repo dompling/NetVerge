@@ -512,6 +512,7 @@ impl Launch {
 struct RouteSession {
     launch: Launch,
     child: Option<Child>,
+    script_bridge_alive: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     ca: Option<MitmPublicCa>,
     recovery: RecoveryBudget,
     enabled: bool,
@@ -591,11 +592,24 @@ impl RouteSession {
     }
 
     fn start(&mut self) -> Result<()> {
-        let payload = serde_json::json!({
+        use std::sync::atomic::Ordering;
+        if let Some(alive) = self.script_bridge_alive.take() {
+            alive.store(false, Ordering::Release);
+        }
+        let mut payload = serde_json::json!({
             "dataDir": self.launch.data, "port": self.launch.worker_port,
             "hosts": self.launch.settings.hosts, "targetPort": 443, "controlSecret": self.launch.worker_secret
         });
-        let (mut child, ca) = super::start_worker_payload(&self.launch.settings.node, &self.launch.settings.worker, &self.launch.data, &payload)?;
+        let bridge = if cfg!(all(windows, feature = "verge-dev")) {
+            let generation = self.recovery.generation.context("script bridge requires a core generation")?;
+            let session = random_secret()?;
+            payload["scriptBridgeSession"] = serde_json::Value::String(session.clone());
+            let (bridge, alive) = super::module_manager::script_bridge::Bridge::new(
+                session, self.launch.data.clone(), self.launch.settings.hosts.clone(), generation);
+            self.script_bridge_alive = Some(alive);
+            Some(bridge)
+        } else { None };
+        let (mut child, ca) = super::start_worker_payload_with_bridge(&self.launch.settings.node, &self.launch.settings.worker, &self.launch.data, &payload, bridge)?;
         if self.ca.as_ref().is_some_and(|old| old.sha256_fingerprint != ca.sha256_fingerprint)
             || self.launch.expected_ca.as_ref().is_some_and(|old| old != &ca.sha256_fingerprint) {
             super::stop(&mut child);
@@ -613,6 +627,9 @@ impl RouteSession {
     }
 
     fn stop(&mut self) {
+        if let Some(alive) = self.script_bridge_alive.take() {
+            alive.store(false, std::sync::atomic::Ordering::Release);
+        }
         *ACTIVE_WORKER.lock() = None;
         RECENT_REQUESTS.lock().clear();
         if let Some(mut child) = self.child.take() {
@@ -661,7 +678,7 @@ pub(crate) async fn activate(launch: Launch, generation: u64) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let mut guard = ROUTE.lock();
         ensure!(guard.is_none(), "original-route session already active");
-        let mut session = RouteSession { launch, child: None, ca: None, recovery: RecoveryBudget::default(), enabled: false, revision: random_secret()? };
+        let mut session = RouteSession { launch, child: None, script_bridge_alive: None, ca: None, recovery: RecoveryBudget::default(), enabled: false, revision: random_secret()? };
         session.recovery.activate(generation);
         session.publish(Health::Checking);
         let result = (|| {

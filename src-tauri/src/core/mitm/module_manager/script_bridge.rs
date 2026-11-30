@@ -1,0 +1,166 @@
+//! Private child-process pipe RPC. No HTTP listener, frontend command, or
+//! request-hook caller is installed by this increment.
+use super::{SCRIPT_AUTHORIZATIONS, active_workspace_snapshot,
+    script_authorization::request_gate::{self, Context, PreparedRequestScript, RequestScope}};
+use crate::core::mitm::{Health, PUBLIC_STATE};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use anyhow::{Result, ensure};
+
+pub(in crate::core::mitm) const PREFIX: &str = "NETVERGE_SCRIPT_BRIDGE ";
+pub(in crate::core::mitm) const MAX_FRAME: usize = 512 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    session: String,
+    id: u32,
+    message: Message,
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Message {
+    Ping,
+    Prepare { module: String, script: String, scope: RequestScope },
+    Accept { ticket: u32, body: Option<String> },
+    Cancel { ticket: u32 },
+}
+
+struct Pending {
+    id: u32,
+    scope: RequestScope,
+    prepared: PreparedRequestScript,
+    deadline: Instant,
+}
+
+pub(in crate::core::mitm) struct Bridge {
+    session: String,
+    data: PathBuf,
+    hosts: Vec<String>,
+    generation: u64,
+    alive: Arc<AtomicBool>,
+    last_id: u32,
+    pending: Option<Pending>,
+    handshaken: bool,
+}
+
+impl Bridge {
+    pub(in crate::core::mitm) fn new(session: String, data: PathBuf, hosts: Vec<String>, generation: u64) -> (Self, Arc<AtomicBool>) {
+        let alive = Arc::new(AtomicBool::new(true));
+        (Self { session, data, hosts, generation, alive: alive.clone(),
+            last_id: 0, pending: None, handshaken: false }, alive)
+    }
+
+    fn active(&self) -> bool {
+        if !self.alive.load(Ordering::Acquire) { return false; }
+        let state = PUBLIC_STATE.lock();
+        state.generation == Some(self.generation) && matches!(state.health, Health::LocalLinkHealthy)
+    }
+
+    // The channel has exactly one outstanding native ticket, and consumes
+    // it on every accept attempt. No ticket state is persisted.
+    fn dispatch(&mut self, id: u32, message: Message) -> Result<Value> {
+        if matches!(message, Message::Ping) {
+            ensure!(self.alive.load(Ordering::Acquire), "closed bridge");
+            ensure!(!self.handshaken, "duplicate handshake");
+            self.handshaken = true;
+            return Ok(json!({"protocol": 1}));
+        }
+        ensure!(self.handshaken && self.active(), "worker is not ready");
+        if self.pending.as_ref().is_some_and(|p| Instant::now() >= p.deadline) {
+            self.pending = None;
+        }
+        if let Message::Cancel { ticket } = &message {
+            ensure!(self.pending.as_ref().is_some_and(|p| p.id == *ticket), "unknown ticket");
+            self.pending = None;
+            return Ok(json!({}));
+        }
+        let mut grants = SCRIPT_AUTHORIZATIONS.lock();
+        let snapshot = active_workspace_snapshot();
+        let ctx = Context { mitm_dir: &self.data, workspace: &snapshot,
+            active_hosts: &self.hosts, worker_session: &self.session };
+        let result = match message {
+            Message::Prepare { module, script, scope } => {
+                ensure!(self.pending.is_none(), "script bridge busy");
+                ensure!(module.len() <= 128 && script.len() <= 128 && scope.host.len() <= 253
+                    && scope.path.len() <= 4096 && scope.method.len() <= 16,
+                    "oversized request scope");
+                let prepared = request_gate::prepare(&mut grants, &ctx, &module, &script, scope.clone())?;
+                let value = json!({"ticket": id, "source": &prepared.source,
+                    "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
+                    "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()});
+                self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
+                value
+            }
+            Message::Accept { ticket, body } => {
+                let pending = self.pending.take().ok_or_else(|| anyhow::anyhow!("unknown ticket"))?;
+                ensure!(pending.id == ticket, "unknown ticket");
+                let body = request_gate::accept(&mut grants, &ctx, pending.prepared, &pending.scope, body)?;
+                json!({"body": body})
+            }
+            _ => anyhow::bail!("invalid bridge message"),
+        };
+        if !self.active() || active_workspace_snapshot() != snapshot {
+            self.pending = None;
+            anyhow::bail!("script context changed");
+        }
+        Ok(result)
+    }
+
+    // Invalid framing, wrong identity or replay closes the protocol. Valid
+    // requests denied by policy get a fixed error; never echo guest data.
+    pub(in crate::core::mitm) fn receive(&mut self, raw: &[u8]) -> Result<Vec<u8>> {
+        ensure!(raw.len() <= MAX_FRAME, "script bridge frame exceeds limit");
+        let Frame { session, id, message } = serde_json::from_slice(raw)?;
+        ensure!(self.alive.load(Ordering::Acquire) && session == self.session
+            && id > 0 && id > self.last_id, "invalid script bridge identity or sequence");
+        self.last_id = id;
+        let answer = match self.dispatch(id, message) {
+            Ok(result) => json!({"session": self.session, "id": id, "ok": true, "result": result}),
+            Err(_) => json!({"session": self.session, "id": id, "ok": false}),
+        };
+        let bytes = serde_json::to_vec(&answer)?;
+        ensure!(bytes.len() <= MAX_FRAME, "script bridge response exceeds limit");
+        Ok(bytes)
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+        self.pending = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn bridge() -> Bridge {
+        Bridge::new("session-a".into(), PathBuf::new(), vec![], 1).0
+    }
+    fn frame(session: &str, id: u32, message: Value) -> Vec<u8> {
+        serde_json::to_vec(&json!({"session":session,"id":id,"message":message})).unwrap_or_default()
+    }
+    #[test]
+    fn authenticated_handshake_and_sequence() -> Result<()> {
+        let mut b = bridge();
+        assert!(b.receive(&frame("other", 1, json!({"op":"ping"}))).is_err());
+        let reply: Value = serde_json::from_slice(&b.receive(&frame("session-a", 1, json!({"op":"ping"})))?)?;
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["result"]["protocol"], 1);
+        assert!(b.receive(&frame("session-a", 1, json!({"op":"ping"}))).is_err());
+        assert!(b.receive(&vec![b'x'; MAX_FRAME + 1]).is_err());
+        assert!(b.receive(&frame("session-a", 2, json!({"op":"ping","extra":true}))).is_err());
+        Ok(())
+    }
+    #[test]
+    fn denies_unready_worker_and_closed_session() -> Result<()> {
+        let mut b = bridge();
+        let reply: Value = serde_json::from_slice(&b.receive(&frame("session-a", 1, json!({"op":"accept","ticket":1,"body":"x"})))?)?;
+        assert_eq!(reply["ok"], false);
+        b.alive.store(false, Ordering::Release);
+        assert!(b.receive(&frame("session-a", 2, json!({"op":"ping"}))).is_err());
+        Ok(())
+    }
+}

@@ -381,6 +381,12 @@ fn start_worker(settings: &Settings, data: &Path, password: &str, forward_passwo
 }
 
 fn start_worker_payload(node: &Path, worker: &Path, data: &Path, payload: &serde_json::Value) -> Result<(Child, MitmPublicCa)> {
+    start_worker_payload_with_bridge(node, worker, data, payload, None)
+}
+
+fn start_worker_payload_with_bridge(node: &Path, worker: &Path, data: &Path, payload: &serde_json::Value,
+    bridge: Option<module_manager::script_bridge::Bridge>) -> Result<(Child, MitmPublicCa)> {
+    use module_manager::script_bridge::{MAX_FRAME, PREFIX};
     std::fs::create_dir_all(data)?;
     #[cfg(unix)]
     {
@@ -408,15 +414,42 @@ fn start_worker_payload(node: &Path, worker: &Path, data: &Path, payload: &serde
         stop(&mut child);
         bail!("MITM worker stdout unavailable");
     };
+    let mut bridge = bridge;
+    let mut bridge_input = if bridge.is_some() { child.stdin.take() } else { None };
+    if bridge.is_some() && bridge_input.is_none() {
+        stop(&mut child);
+        bail!("MITM worker bridge stdin unavailable");
+    }
     let (tx, rx) = mpsc::sync_channel(1);
     let _ = std::thread::spawn(move || {
         let mut ready = false;
-        for line in BufReader::new(stdout).lines().map_while(std::result::Result::ok) {
-            if !ready && let Some(encoded) = line.strip_prefix("NETVERGE_MITM_READY ") {
+        let mut reader = BufReader::new(stdout);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            // Bound all stdout lines, even non-protocol output.
+            let max = MAX_FRAME + PREFIX.len() + 2;
+            let read = (&mut reader).take(max as u64).read_until(b'\n', &mut line);
+            if !matches!(read, Ok(n) if n > 0 && n < max) || line.last() != Some(&b'\n') {
+                break;
+            }
+            let Some(raw) = line.strip_suffix(b"\n") else { break; };
+            if let Some(frame) = raw.strip_prefix(PREFIX.as_bytes()) {
+                let (Some(bridge), Some(input)) = (bridge.as_mut(), bridge_input.as_mut()) else { break; };
+                let Ok(answer) = bridge.receive(frame) else { break; };
+                if input.write_all(PREFIX.as_bytes()).and_then(|_| input.write_all(&answer))
+                    .and_then(|_| input.write_all(b"\n")).and_then(|_| input.flush()).is_err() { break; }
+                continue;
+            }
+            if !ready && let Some(encoded) = raw.strip_prefix(b"NETVERGE_MITM_READY ") {
                 ready = true;
-                let _ = tx.send(public_ca_from_der(encoded));
+                let _ = tx.send(std::str::from_utf8(encoded).map_err(anyhow::Error::from)
+                    .and_then(|encoded| public_ca_from_der(encoded.trim_end_matches('\r'))));
             }
         }
+        // Closing the owned stdin causes the worker to exit on EOF.
+        drop(bridge_input);
+        drop(bridge);
     });
     match rx.recv_timeout(Duration::from_secs(20)) {
         Ok(Ok(ca)) => Ok((child, ca)),

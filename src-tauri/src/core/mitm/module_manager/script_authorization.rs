@@ -119,7 +119,8 @@ pub(super) mod request_gate {
         pub worker_session: &'a str,
     }
 
-    #[derive(Clone, PartialEq, Eq)]
+    #[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
     pub(in crate::core::mitm::module_manager) struct RequestScope {
         pub host: String,
         pub path: String,
