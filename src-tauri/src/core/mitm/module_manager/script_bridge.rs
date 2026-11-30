@@ -21,7 +21,9 @@ struct Frame {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Message {
-    Ping,
+    // A struct variant enforces deny_unknown_fields for the empty payload;
+    // a unit variant can silently ignore extra keys in an internally tagged enum.
+    Ping {},
     PrepareMatched { scope: RequestScope },
     Accept { ticket: u32, body: Option<String> },
     Cancel { ticket: u32 },
@@ -61,7 +63,7 @@ impl Bridge {
     // The channel has exactly one outstanding native ticket, and consumes
     // it on every accept attempt. No ticket state is persisted.
     fn dispatch(&mut self, id: u32, message: Message) -> Result<Value> {
-        if matches!(message, Message::Ping) {
+        if matches!(message, Message::Ping {}) {
             ensure!(self.alive.load(Ordering::Acquire), "closed bridge");
             ensure!(!self.handshaken, "duplicate handshake");
             self.handshaken = true;
@@ -157,6 +159,43 @@ mod tests {
         assert!(b.receive(&frame("session-a", 1, json!({"op":"ping"}))).is_err());
         assert!(b.receive(&vec![b'x'; MAX_FRAME + 1]).is_err());
         assert!(b.receive(&frame("session-a", 2, json!({"op":"ping","extra":true}))).is_err());
+        Ok(())
+    }
+    #[test]
+    fn strict_wire_schema_rejects_extra_duplicate_missing_and_unknown_fields() -> Result<()> {
+        // Test deserialization itself, independent of readiness, sequence,
+        // or the duplicate-handshake policy masking a malformed message.
+        for message in [
+            json!({"op":"ping"}),
+            json!({"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"POST","bodyLen":3}}),
+            json!({"op":"accept","ticket":1,"body":"new"}),
+            json!({"op":"accept","ticket":1,"body":null}),
+            json!({"op":"cancel","ticket":1}),
+        ] {
+            let valid = frame("session-a", 1, message.clone());
+            assert!(serde_json::from_slice::<Frame>(&valid).is_ok());
+            let mut extra = message;
+            extra["extra"] = json!(true);
+            assert!(serde_json::from_slice::<Frame>(&frame("session-a", 1, extra)).is_err());
+        }
+        for message in [
+            r#"{"op":"ping","op":"cancel","ticket":1}"#,
+            r#"{"op":"accept","ticket":1,"ticket":2,"body":null}"#,
+            r#"{"op":"cancel"}"#,
+            r#"{"op":"unknown"}"#,
+            r#"{"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"POST","bodyLen":3,"extra":true}}"#,
+            r#"{"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"POST","bodyLen":3,"bodyLen":4}}"#,
+        ] {
+            let raw = format!(r#"{{"session":"session-a","id":1,"message":{message}}}"#);
+            assert!(serde_json::from_str::<Frame>(&raw).is_err());
+        }
+        let extra_envelope = br#"{"session":"session-a","id":1,"message":{"op":"ping"},"extra":true}"#;
+        assert!(serde_json::from_slice::<Frame>(extra_envelope).is_err());
+
+        let mut fresh = bridge();
+        assert!(fresh.receive(&frame("session-a", 1, json!({"op":"ping","extra":true}))).is_err());
+        assert!(!fresh.handshaken);
+        assert_eq!(fresh.last_id, 0);
         Ok(())
     }
     #[test]

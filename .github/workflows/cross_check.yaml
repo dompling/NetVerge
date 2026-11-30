@@ -74,16 +74,21 @@ jobs:
         with:
           run_install: false
 
-      - name: Pnpm install and check
-        run: |
-          pnpm i
-          pnpm run prebuild ${{ matrix.target }}
+      # Keep native commands in separate steps. PowerShell may continue
+      # after a native executable returns nonzero, hiding an earlier failure.
+      - name: Install frontend dependencies
+        run: pnpm i
+
+      - name: Prepare target build
+        run: pnpm run prebuild ${{ matrix.target }}
+
+      - name: Verify frontend types (Windows)
+        if: runner.os == 'Windows'
+        run: pnpm typecheck
 
       - name: Verify MITM frontend model (Windows)
         if: runner.os == 'Windows'
-        run: |
-          pnpm typecheck
-          pnpm test src/components/mitm/mitm-config-model.test.ts src/components/mitm/mitm-view-model.test.ts src/components/mitm/recent-request-export.test.ts
+        run: pnpm test src/components/mitm/mitm-config-model.test.ts src/components/mitm/mitm-view-model.test.ts src/components/mitm/recent-request-export.test.ts
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -109,9 +114,11 @@ jobs:
 
       - name: Run MITM Rust configuration unit tests
         working-directory: src-tauri
-        run: |
-          cargo test -p clash-verge --lib --features clippy,verge-dev --target ${{ matrix.target }} core::mitm::
-          cargo test -p clash-verge --lib --features clippy,verge-dev --target ${{ matrix.target }} config::workspace::
+        run: cargo test -p clash-verge --lib --features clippy,verge-dev --target ${{ matrix.target }} core::mitm::
+
+      - name: Run Rust workspace configuration unit tests
+        working-directory: src-tauri
+        run: cargo test -p clash-verge --lib --features clippy,verge-dev --target ${{ matrix.target }} config::workspace::
 
       - name: Provision frontend placeholder for contract generator
         if: runner.os == 'macOS'

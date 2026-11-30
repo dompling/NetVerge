@@ -347,6 +347,14 @@ approved rules on unapproved edits, and compiling active module rewrites to
   once, byte length, non-match/bypass, binary and oversize fallback, no consent,
   revoke, source edit and timeout. Response/regex/other request types remain
   deferred.
+  Acceptance correction: the previous Windows Cargo step ran two native
+  commands in one PowerShell script, allowing a successful workspace test
+  to mask a failed MITM unit test. Split native commands into independent
+  steps (including frontend install/prebuild and typecheck/test). Reject
+  unknown fields on the empty ping payload using a strict struct variant
+  and test malformed wire messages independently of authorization state.
+  Earlier green workflow status is not proof that the Rust suite passed;
+  require actual test summaries and a same-revision packaged regression.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,
