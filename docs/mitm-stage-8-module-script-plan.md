@@ -302,6 +302,10 @@ approved rules on unapproved edits, and compiling active module rewrites to
   No production traffic hooks yet. 8.7d2 must establish a session-authenticated
   execution broker (including source/consent rechecks at execution and commit)
   before buffering or mutating an admitted request body.
+  Desktop acceptance DNS fixture must reserve a loopback port on both UDP and
+  TCP until app startup; on failure capture DNS endpoint ownership and filtered
+  Service/Sidecar core logs. Retain the existing DNS readiness budget and strict
+  TLS/original-route assertions; do not retry the application request.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

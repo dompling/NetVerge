@@ -1,7 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { resolveReady } = require('./windows-tun-dns-readiness.cjs');
+const { resolveReady, reserveDnsPort } = require('./windows-tun-dns-readiness.cjs');
+const net = require('node:net');
+const dgram = require('node:dgram');
+const { once } = require('node:events');
 
 function failure(code) { return Object.assign(new Error(code), { code }); }
 
@@ -75,5 +78,49 @@ test('negative DNS replies and other errors fail immediately', async () => {
     }, 'api.example.test', { wait: async () => assert.fail('unexpected retry') }),
     e => e === error);
     assert.equal(calls, 1);
+  }
+});
+
+test('DNS allocation rejects a UDP-only collision and holds both protocols', async () => {
+  const occupied = dgram.createSocket({ type: 'udp4', reuseAddr: false });
+  occupied.bind(0, '127.0.0.1');
+  await once(occupied, 'listening');
+  const blocked = occupied.address().port;
+  let lease;
+  try {
+    lease = await reserveDnsPort({ candidates: [blocked, ...Array(16).fill(0)] });
+    assert.notEqual(lease.port, blocked);
+    const udp = dgram.createSocket({ type: 'udp4', reuseAddr: false });
+    try {
+      const result = once(udp, 'listening');
+      udp.bind(lease.port, '127.0.0.1');
+      await assert.rejects(result, err => ['EADDRINUSE', 'EACCES'].includes(err.code));
+    } finally { try { udp.close(); } catch {} }
+    const tcp = net.createServer();
+    const result = once(tcp, 'listening');
+    tcp.listen(lease.port, '127.0.0.1');
+    await assert.rejects(result, err => ['EADDRINUSE', 'EACCES'].includes(err.code));
+    const port = lease.port;
+    await lease.release();
+    lease = await reserveDnsPort({ candidates: [port] });
+    assert.equal(lease.port, port);
+  } finally {
+    await lease?.release();
+    await new Promise(resolve => occupied.close(resolve));
+  }
+});
+
+test('DNS allocation rejects a TCP-only collision', async () => {
+  const occupied = net.createServer();
+  occupied.listen(0, '127.0.0.1');
+  await once(occupied, 'listening');
+  let lease;
+  try {
+    const blocked = occupied.address().port;
+    lease = await reserveDnsPort({ candidates: [blocked, ...Array(16).fill(0)] });
+    assert.notEqual(lease.port, blocked);
+  } finally {
+    await lease?.release();
+    await new Promise(resolve => occupied.close(resolve));
   }
 });

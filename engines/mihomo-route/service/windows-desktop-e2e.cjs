@@ -9,6 +9,7 @@ const { once } = require('node:events');
 const { spawn, execFileSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
+const { reserveDnsPort } = require('../../whistle/windows-tun-dns-readiness.cjs');
 const {
   writeModuleManifest,
   verifyModuleApproval,
@@ -139,7 +140,7 @@ async function main() {
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'netverge-desktop-e2e-'));
   const bootstrap = path.join(temp, 'bootstrap.json');
-  let origin, seed, desktop, attemptedInstall = false;
+  let origin, seed, desktop, dnsLease, dnsPort, attemptedInstall = false;
   let desktopOutput = '';
   try {
     origin = spawn(process.execPath, [netFixture, 'serve', temp], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
@@ -153,7 +154,8 @@ async function main() {
       `tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(${JSON.stringify(path.join(temp, 'origin-ca.pem'))}, 'utf8')]);`,
       `require(${JSON.stringify(worker)});`,
     ].join('\n'));
-    const dnsPort = await freePort();
+    dnsLease = await reserveDnsPort();
+    dnsPort = dnsLease.port;
     fs.mkdirSync(path.join(appRoot, 'profiles'), { recursive: true });
     fs.mkdirSync(mitm);
     const bootstrapBytes = JSON.stringify({ node, worker: fixtureWorker, hosts: [selected] });
@@ -207,6 +209,11 @@ async function main() {
 
     attemptedInstall = true;
     powershell("& " + q(launcher) + ' -Action Install', 'inherit');
+    // Keep the DNS port unavailable to other fixture components until the
+    // real app is ready to start; avoid selecting a TCP-only free port.
+    await dnsLease.release();
+    dnsLease = undefined;
+    console.log('Fixture DNS port reserved on UDP and TCP: ' + dnsPort);
     desktop = spawn(app, [], {
       cwd: root,
       env: {
@@ -450,6 +457,31 @@ async function main() {
       const preference = fs.readFileSync(preferencePath, 'utf8').trim();
       console.error('Preference after failure:', preference === coreDigest ? 'guarded core' : JSON.stringify(preference).slice(0,100));
     }
+    // Local link health is not evidence of a listening DNS server. Capture
+    // endpoint ownership and core logs before uninstalling the service.
+    if (dnsPort) {
+      try {
+        console.error('DNS endpoint owners (expected port ' + dnsPort + '):');
+        console.error(powershell(
+          "Get-NetUDPEndpoint -LocalPort " + dnsPort + " -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json -Compress; " +
+          "Get-NetTCPConnection -LocalPort " + dnsPort + " -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json -Compress; exit 0"
+        ));
+      } catch (diagnosticError) { console.error('DNS endpoint diagnostic unavailable:', diagnosticError.message); }
+    }
+    for (const mode of ['service', 'sidecar']) {
+      const dir = path.join(appRoot, 'logs', mode);
+      try {
+        if (!fs.existsSync(dir)) continue;
+        for (const file of fs.readdirSync(dir).filter(name => name.endsWith('.log'))
+          .sort((a,b) => fs.statSync(path.join(dir,b)).mtimeMs - fs.statSync(path.join(dir,a)).mtimeMs).slice(0,2)) {
+          const lines = fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/);
+          // Synthetic fixture only; still omit authentication-bearing lines.
+          const safe = lines.filter(line => !/secret|password|token|authorization|netverge:|proxy:\/\//i.test(line));
+          console.error('Core DNS/TUN diagnostics (' + mode + '/' + file + '):\n' +
+            safe.filter(line => /dns|listen|bind|tun|address already|error|fail|warn/i.test(line)).slice(-80).join('\n'));
+        }
+      } catch (diagnosticError) { console.error('Core log diagnostic unavailable:', diagnosticError.message); }
+    }
     console.error('Desktop process exit code:', desktop?.exitCode);
     if (desktopOutput) console.error(desktopOutput);
     const logDirectory = path.join(appRoot, 'logs');
@@ -466,6 +498,7 @@ async function main() {
     }
     throw error;
   } finally {
+    await dnsLease?.release();
     stopTree(seed);
     stopTree(desktop);
     stopTree(origin);
