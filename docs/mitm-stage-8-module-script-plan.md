@@ -306,6 +306,20 @@ approved rules on unapproved edits, and compiling active module rewrites to
   TCP until app startup; on failure capture DNS endpoint ownership and filtered
   Service/Sidecar core logs. Retain the existing DNS readiness budget and strict
   TLS/original-route assertions; do not retry the application request.
+- 8.7d2a: native request execution gate, separate from UI and transport.
+  Give each explicit grant a monotonically increasing session serial (revoking
+  and reauthorizing identical bytes cannot revive an old result). Prepare a
+  non-cloneable, non-serializable, short-lived native ticket only from current
+  approval, consent, verified pinned UTF-8 source and admitted request scope.
+  Bind it to the workspace generation and internal worker session identity.
+  Consume the ticket at commit, recheck approval, source, consent serial and
+  scope, and reject out-of-policy body output. Initial native gate accepts
+  exact host/path/method only; regex is rejected until the existing bounded
+  worker matcher is integrated. No traffic mutation, runner invocation or
+  network endpoint yet. The subsequent transport must authenticate the worker,
+  maintain bounded one-use ticket state, cancel in-flight work on disconnect
+  and serialize the final commit against current route/workspace generations.
+  Native Windows regression tests required before that connection is enabled.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

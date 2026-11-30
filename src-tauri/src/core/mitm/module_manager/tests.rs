@@ -206,3 +206,123 @@ scripts:
     let _ = std::fs::remove_dir_all(&root);
     result
 }
+
+#[test]
+fn native_request_gate_rechecks_pins_and_consumes_generation_bound_results() -> Result<()> {
+    use super::script_authorization::request_gate::{self, Context as GateContext, RequestScope};
+    let rev = SNAPSHOT_REVISION.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("nv-request-gate-{}-{rev}", std::process::id()));
+    let result = (|| -> Result<()> {
+        let mitm = root.join("mitm");
+        let ws = root.join("profiles/prof-a");
+        std::fs::create_dir_all(ws.join("scripts"))?;
+        let source = "$done({body: $request.body + '!'});";
+        let file = ws.join("scripts/hook.js");
+        std::fs::write(&file, source)?;
+        std::fs::write(ws.join("module.yaml"), r#"
+kind: netverge-module
+schema: 1
+id: com.example.request
+name: Request
+version: '1'
+scripts:
+  - id: request
+    type: http-request
+    match:
+      host: api.example.test
+      path: /demo
+      method: POST
+    script: scripts/hook.js
+    requires-body: true
+    max-size: 1024
+    timeout: 2
+    argument: test
+  - id: metadata
+    type: http-request
+    match:
+      host: api.example.test
+      path: /demo
+    script: scripts/hook.js
+  - id: regex
+    type: http-request
+    match:
+      host: api.example.test
+      regex: '^https://api\.example\.test/demo$'
+    script: scripts/hook.js
+"#)?;
+        let hosts = vec!["api.example.test".to_owned()];
+        let snap = WorkspaceSnapshot { generation: 1, uid: Some("prof-a".into()), root: Some(ws.clone()) };
+        let ctx = GateContext { mitm_dir: &mitm, workspace: &snap, active_hosts: &hosts, worker_session: "worker-a" };
+        let id = "com.example.request";
+        let review = || preview_modules_in_dirs(&mitm, Some("prof-a"), Some(&ws), &hosts);
+        let digest = review()?.modules[0].content_sha256.clone();
+        set_module_approval_in_dirs(&mitm, "prof-a", &ws, id, &digest, true, &hosts)?;
+        let mut grants = ScriptAuthorizations::new();
+        let scope = RequestScope { host: hosts[0].clone(), path: "/demo".into(), method: "POST".into(), body_len: Some(3) };
+        let prepare = |grants: &mut ScriptAuthorizations| request_gate::prepare(grants, &ctx, id, "request", scope.clone());
+        let authorize = |grants: &mut ScriptAuthorizations| grants.authorize(&snap, &review()?, id, &digest);
+        assert!(prepare(&mut grants).is_err());
+        authorize(&mut grants)?;
+        let ticket = prepare(&mut grants)?;
+        assert_eq!(ticket.source, source);
+        assert_eq!(ticket.argument(), Some("test"));
+        assert_eq!(ticket.timeout_ms(), 2000);
+        assert_eq!(ticket.max_body_bytes(), 1024);
+        assert_eq!(request_gate::accept(&mut grants, &ctx, ticket, &scope, Some("abc!".into()))?, Some("abc!".into()));
+
+        // An identical revision with newly granted consent cannot revive a
+        // result prepared before revocation (ABA).
+        let ticket = prepare(&mut grants)?;
+        grants.revoke(id);
+        authorize(&mut grants)?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &scope, Some("stale".into())).is_err());
+        let ticket = prepare(&mut grants)?;
+        let other = GateContext { worker_session: "worker-b", ..ctx };
+        assert!(request_gate::accept(&mut grants, &other, ticket, &scope, None).is_err());
+        let ticket = prepare(&mut grants)?;
+        let switched = WorkspaceSnapshot { generation: 2, ..snap.clone() };
+        let other = GateContext { workspace: &switched, ..ctx };
+        grants.select(&switched);
+        assert!(request_gate::accept(&mut grants, &other, ticket, &scope, None).is_err());
+        assert!(prepare(&mut grants).is_err());
+        authorize(&mut grants)?;
+
+        for bad in [
+            RequestScope { path: "/other".into(), ..scope.clone() },
+            RequestScope { host: "bypass.example.test".into(), ..scope.clone() },
+            RequestScope { method: "GET".into(), ..scope.clone() },
+            RequestScope { body_len: Some(1025), ..scope.clone() },
+            RequestScope { body_len: None, ..scope.clone() },
+        ] {
+            assert!(request_gate::prepare(&mut grants, &ctx, id, "request", bad).is_err());
+        }
+        let ticket = prepare(&mut grants)?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &scope, Some("x".repeat(1025))).is_err());
+        let metadata = RequestScope { body_len: None, ..scope.clone() };
+        let ticket = request_gate::prepare(&mut grants, &ctx, id, "metadata", metadata.clone())?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &metadata, Some("forbidden".into())).is_err());
+        assert!(request_gate::prepare(&mut grants, &ctx, id, "regex", metadata).is_err());
+
+        let ticket = prepare(&mut grants)?;
+        std::fs::write(&file, "$done();")?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &scope, None).is_err());
+        std::fs::write(&file, source)?;
+        assert!(prepare(&mut grants).is_err());
+        authorize(&mut grants)?;
+        let ticket = prepare(&mut grants)?;
+        let blob = mitm.join(APPROVED_BLOBS_DIR).join(sha256_hex(source.as_bytes()));
+        std::fs::write(&blob, "corrupt")?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &scope, None).is_err());
+        std::fs::write(&blob, source)?;
+        assert!(prepare(&mut grants).is_err());
+        authorize(&mut grants)?;
+        let ticket = prepare(&mut grants)?;
+        let no_hosts = GateContext { active_hosts: &[], ..ctx };
+        assert!(request_gate::accept(&mut grants, &no_hosts, ticket, &scope, None).is_err());
+        assert!(prepare(&mut grants).is_err());
+        assert!(!mitm.join(COMPILED_MODULE_FILE).exists());
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&root);
+    result
+}
