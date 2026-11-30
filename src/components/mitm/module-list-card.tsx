@@ -174,7 +174,7 @@ export function ModuleListCard() {
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                   <Typography variant="caption" color="text.secondary">
                     {mod.scriptAuthorized
-                      ? 'Script consent granted for this session (execution not available yet).'
+                      ? 'Script consent granted for this session.'
                       : 'Script execution requires separate session consent.'}
                   </Typography>
                   <Button
@@ -214,8 +214,10 @@ export function ModuleListCard() {
             <Stack spacing={1.5}>
               <Alert severity="warning">
                 Review the exact local source before consenting. Scripts may read matched HTTP metadata and,
-                when requested, body content, and may modify bodies when execution is implemented.
-                Consent expires on profile switch or app restart; execution is not available in this build.
+                when requested, body content. This build executes the first authorized matching request-body
+                script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests; response, regex,
+                URL/header changes and streaming requests are not supported yet.
+                Consent expires on profile switch or app restart.
               </Alert>
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
                 {review.module.id} · {review.module.version} · SHA256: {review.module.contentSha256}

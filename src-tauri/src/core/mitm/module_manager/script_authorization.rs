@@ -228,6 +228,32 @@ pub(super) mod request_gate {
         })
     }
 
+    // Select in existing module approval order and manifest declaration order.
+    // With no session grants, avoid scanning the workspace for normal traffic.
+    pub(in crate::core::mitm::module_manager) fn prepare_matching_body(
+        grants: &mut ScriptAuthorizations,
+        ctx: &Context<'_>,
+        scope: RequestScope,
+    ) -> Result<Option<PreparedRequestScript>> {
+        grants.select(ctx.workspace);
+        if grants.digests.is_empty() || scope.body_len.is_none() {
+            return Ok(None);
+        }
+        let uid = ctx.workspace.uid.as_deref().context("no active script profile")?;
+        let root = ctx.workspace.root.as_deref().context("no active script workspace")?;
+        let mut view = preview_modules_in_dirs(ctx.mitm_dir, Some(uid), Some(root), ctx.active_hosts)?;
+        grants.apply(ctx.workspace, &mut view);
+        let store = read_approval_store(ctx.mitm_dir, uid)?;
+        for module in view.modules.iter().filter(|m| m.script_authorized) {
+            if let Some(entry) = store.modules.get(&module.id) {
+                if let Some(pin) = entry.approved_scripts.iter().find(|pin| matches_request(pin, &scope)) {
+                    return prepare(grants, ctx, &module.id, &pin.entry.id, scope).map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
     // Consume the ticket on success AND failure. No output becomes a request
     // mutation here; the future broker must apply it only on the admitted,
     // still-live request before releasing its serialized commit boundary.

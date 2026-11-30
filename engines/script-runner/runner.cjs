@@ -184,7 +184,8 @@ async function childMain() {
   }
 }
 
-function runScript(input) {
+function runScript(input, { signal } = {}) {
+  if (signal?.aborted) return Promise.resolve(fail('cancelled'));
   let wire;
   let snapshot;
   try {
@@ -205,6 +206,7 @@ function runScript(input) {
     const chunks = [];
     function finish(answer) {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       active--;
       resolve(answer);
     }
@@ -212,6 +214,7 @@ function runScript(input) {
       reason ||= error;
       if (child && !child.killed) child.kill();
     }
+    const abort = () => stop('cancelled');
     try {
       // Do not inherit NODE_OPTIONS, proxy settings, secrets or application IPC.
       const env = {};
@@ -236,6 +239,8 @@ function runScript(input) {
     }
     // Startup allowance is separate from the guest's execution deadline.
     timer = setTimeout(() => stop('timeout'), snapshot.timeoutMs + 1500);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     child.on('error', () => stop('runner-failure'));
     child.stdin.on('error', () => stop('runner-failure'));
     child.stdout.on('data', chunk => {

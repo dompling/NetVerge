@@ -73,3 +73,12 @@ test('limit concurrent invocations to four', async () => {
   assert.deepEqual(await runScript(fixture('$done()')), { ok: false, error: 'busy' });
   for (const job of await Promise.all(jobs)) assert.deepEqual(job, { ok: true, result: {} });
 });
+
+test('cancellation terminates contained execution and releases concurrency', async () => {
+  const controller = new AbortController();
+  const pending = runScript(fixture('while(true){}', { timeoutMs: 5000 }), { signal: controller.signal });
+  controller.abort();
+  assert.deepEqual(await pending, { ok: false, error: 'cancelled' });
+  assert.deepEqual(await runScript(fixture('$done()'), { signal: controller.signal }), { ok: false, error: 'cancelled' });
+  assert.deepEqual(await runScript(fixture('$done()')), { ok: true, result: {} });
+});

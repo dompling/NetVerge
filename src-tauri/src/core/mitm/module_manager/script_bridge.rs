@@ -1,5 +1,5 @@
-//! Private child-process pipe RPC. No HTTP listener, frontend command, or
-//! request-hook caller is installed by this increment.
+//! Private child-process pipe RPC. Only admitted route-worker requests may
+//! use the request body gate; no HTTP listener or frontend command.
 use super::{SCRIPT_AUTHORIZATIONS, active_workspace_snapshot,
     script_authorization::request_gate::{self, Context, PreparedRequestScript, RequestScope}};
 use crate::core::mitm::{Health, PUBLIC_STATE};
@@ -22,7 +22,7 @@ struct Frame {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Message {
     Ping,
-    Prepare { module: String, script: String, scope: RequestScope },
+    PrepareMatched { scope: RequestScope },
     Accept { ticket: u32, body: Option<String> },
     Cancel { ticket: u32 },
 }
@@ -81,17 +81,22 @@ impl Bridge {
         let ctx = Context { mitm_dir: &self.data, workspace: &snapshot,
             active_hosts: &self.hosts, worker_session: &self.session };
         let result = match message {
-            Message::Prepare { module, script, scope } => {
+            Message::PrepareMatched { scope } => {
                 ensure!(self.pending.is_none(), "script bridge busy");
-                ensure!(module.len() <= 128 && script.len() <= 128 && scope.host.len() <= 253
-                    && scope.path.len() <= 4096 && scope.method.len() <= 16,
-                    "oversized request scope");
-                let prepared = request_gate::prepare(&mut grants, &ctx, &module, &script, scope.clone())?;
-                let value = json!({"ticket": id, "source": &prepared.source,
-                    "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
-                    "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()});
-                self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
-                value
+                ensure!(scope.host.len() <= 253 && scope.path.len() <= 4096
+                    && matches!(scope.method.as_str(), "POST" | "PUT" | "PATCH")
+                    && scope.body_len.is_some_and(|len| (1..=262_144).contains(&len)),
+                    "unsupported request body scope");
+                match request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone())? {
+                    Some(prepared) => {
+                        let value = json!({"ticket": id, "source": &prepared.source,
+                            "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
+                            "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()});
+                        self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
+                        value
+                    }
+                    None => Value::Null,
+                }
             }
             Message::Accept { ticket, body } => {
                 let pending = self.pending.take().ok_or_else(|| anyhow::anyhow!("unknown ticket"))?;

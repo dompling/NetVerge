@@ -9,6 +9,7 @@ const { readVerifiedCa } = require('./ca-integrity.cjs');
 const { createRewriteEngine, validHost } = require('./rewrite-rules.cjs');
 const { createResponsePreview } = require('./body-rewrite.cjs');
 const { createScriptBridge } = require('./script-bridge.cjs');
+const { createRequestScripts, bodyLength } = require('./request-script.cjs');
 if (process.platform !== 'win32') process.umask(0o077);
 const settings = JSON.parse(process.env.NETVERGE_MITM_WORKER_CONFIG || '{}');
 delete process.env.NETVERGE_MITM_WORKER_CONFIG;
@@ -21,7 +22,7 @@ if (!path.isAbsolute(dataDir || '') || !Number.isInteger(port) || port < 1024 ||
 }
 const allowed = new Set(hosts.map(host => host + ':443'));
 // Only the desktop-spawned development worker receives a private pipe
-// session. No HTTP request can access this object or trigger a script yet.
+// session. Only the admitted request hook below can access this object.
 const scriptBridge = scriptBridgeSession === undefined ? null :
   createScriptBridge({ session: scriptBridgeSession, input: process.stdin, output: process.stdout });
 function strip(req, name) {
@@ -33,6 +34,9 @@ function strip(req, name) {
   }
 }
 const rewrites = createRewriteEngine({ dataDir, hosts, strip });
+const requestScripts = createRequestScripts({ bridge:scriptBridge, strip,
+  run: (input, options) => require('../script-runner/runner.cjs').runScript(input, options),
+});
 let nextRequestId = 1;
 const recentRequests = [], REDACTED = '[redacted]';
 const isSensitiveHeader = name =>
@@ -271,11 +275,26 @@ server.emit = function(event, ...args) {
       rewrites.sendLocalResponse(req, res, plan.localResponse, entry);
       return true;
     }
-    rewrites.applyRequestRules(req, plan.request, entry);
-    entry.requestHeaders = sanitizeHeaders(req.headers);
-    rewrites.applyBodyRules(req, res, plan.body, entry);
-    rewrites.applyResponseRules(res, plan.response, entry);
-    rewrites.applyPathRules(req, plan.pathTarget, entry, plan.pathRuleId);
+    const forward = () => {
+      rewrites.applyRequestRules(req, plan.request, entry);
+      entry.requestHeaders = sanitizeHeaders(req.headers);
+      rewrites.applyBodyRules(req, res, plan.body, entry);
+      rewrites.applyResponseRules(res, plan.response, entry);
+      rewrites.applyPathRules(req, plan.pathTarget, entry, plan.pathRuleId);
+      return emit.call(this, event, ...args);
+    };
+    if (scriptBridge && bodyLength(req)) {
+      const live = () => admission.active && admission.route.active && sameAuthority(req,authority);
+      // Delay dispatch only on the bounded eligible path. Never create a
+      // new request or bypass the existing original-route lease.
+      void requestScripts(req,res,authority,pathname,live,admission.route.socket)
+        .then(() => {
+          if (!live() || req.destroyed || res.destroyed) { req.destroy(); return; }
+          forward();
+        }).catch(() => req.destroy());
+      return true;
+    }
+    return forward();
   }
   if (event === 'upgrade') { args[1].destroy(); return true; }
   return emit.call(this, event, ...args);

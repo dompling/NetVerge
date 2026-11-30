@@ -1,0 +1,141 @@
+'use strict';
+
+const MAX_BODY = 256 * 1024;
+const METHODS = new Set(['POST', 'PUT', 'PATCH']);
+
+// Deliberately narrow initial support. Never decompress, reinterpret a
+// signed body, buffer chunked/streaming requests or access unrelated headers.
+function bodyLength(req) {
+  if (!METHODS.has(req.method)) return 0;
+  const h = req.headers;
+  if (['transfer-encoding','trailer','expect','upgrade','content-md5','digest','content-digest',
+    'repr-digest','signature','signature-input','x-amz-content-sha256'].some(name => h[name] !== undefined)) return 0;
+  if (h['content-encoding'] != null && String(h['content-encoding']).toLowerCase() !== 'identity') return 0;
+  if (!/^(?:application\/(?:json|[a-z0-9.+-]+\+json)|text\/plain)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(h['content-type'] || '')) return 0;
+  const raw = h['content-length'];
+  if (typeof raw !== 'string' || !/^[1-9]\d{0,5}$/.test(raw)) return 0;
+  const length = Number(raw);
+  if (length > MAX_BODY) return 0;
+  if (!Array.isArray(req.rawHeaders) || req.rawHeaders.filter((v,i) => i%2===0 && v.toLowerCase()==='content-length').length !== 1) return 0;
+  return length;
+}
+
+// Read exactly the known length, immediately put it back in the SAME
+// IncomingMessage before any async work. read(n) raises the high-water mark
+// for bounded bodies. No data/end listener, no replacement request object.
+// If incomplete or too slow, leave every byte for the original consumer.
+function peekBody(req, length, signal, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    function finish(value, error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.off('readable', attempt);
+      req.off('end', ended);
+      req.off('error', failed);
+      signal.removeEventListener('abort', ended);
+      if (error) reject(error); else resolve(value);
+    }
+    const ended = () => finish(null);
+    const failed = () => finish(null);
+    function attempt() {
+      if (signal.aborted || req.destroyed || req.readableEnded) return finish(null);
+      try {
+        const bytes = req.read(length);
+        if (bytes === null) return;
+        // unshift must occur synchronously, before end emission.
+        req.unshift(bytes);
+        finish(bytes.length === length ? Buffer.from(bytes) : null);
+      } catch (err) {
+        // A corrupted stream must not forward truncated content.
+        req.destroy();
+        finish(null, err);
+      }
+    }
+    req.on('readable', attempt);
+    req.once('end', ended);
+    req.once('error', failed);
+    signal.addEventListener('abort', ended, {once:true});
+    attempt();
+  });
+}
+
+function replaceBufferedBody(req, original, replacement, strip) {
+  if (req.destroyed || req.readableEnded || req.readableLength !== original.length) return false;
+  const bytes = req.read(original.length);
+  if (!Buffer.isBuffer(bytes)) return false;
+  if (!bytes.equals(original)) {
+    req.unshift(bytes);
+    return false;
+  }
+  // Still synchronous; Whistle receives the original IncomingMessage and
+  // all original route bindings. Only the unread body and length change.
+  if (replacement.length) req.unshift(replacement);
+  strip(req, 'content-length');
+  req.headers['content-length'] = String(replacement.length);
+  req.rawHeaders.push('Content-Length', String(replacement.length));
+  return true;
+}
+
+function createRequestScripts({ bridge, run, strip }) {
+  let busy = false;
+  return async function apply(req, res, authority, pathname, isLive, routeSocket) {
+    const length = bodyLength(req);
+    if (!bridge || busy || !length || !isLive()) return false;
+    busy = true;
+    let ticket;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const abort = () => controller.abort();
+    req.once('aborted', abort);
+    req.once('error', abort);
+    res.once('close', abort);
+    routeSocket?.once('close', abort);
+    const live = () => !signal.aborted && !req.destroyed && !res.destroyed && isLive();
+    try {
+      const original = await peekBody(req,length,signal);
+      if (!original || !live()) return false;
+      const body = original.toString('utf8');
+      if (!Buffer.from(body,'utf8').equals(original)) return false;
+      const prepared = await bridge.call({op:'prepare_matched',scope:{
+        host:authority.slice(0,-4),path:pathname,method:req.method,bodyLen:original.length,
+      }});
+      if (prepared == null) return false;
+      ticket = prepared.ticket;
+      if (!live() || !Number.isInteger(ticket) || !prepared.requiresBody ||
+          original.length > prepared.maxBodyBytes || typeof prepared.source !== 'string') return false;
+      // No cookies, credentials, internal route headers or query strings
+      // enter the first live script API. Header writes and URL writes remain
+      // unsupported by the isolated runner.
+      const request = {url:'https://' + authority.slice(0,-4) + pathname, method:req.method,
+        headers:{'Content-Type':req.headers['content-type'],'Content-Length':String(length)},body};
+      const result = await run({source:prepared.source,phase:'http-request',request,
+        timeoutMs:prepared.timeoutMs,...(prepared.argument == null ? {} : {argument:prepared.argument})},{signal});
+      if (!live() || !result?.ok || typeof result.result?.body !== 'string') return false;
+      const changed = result.result.body;
+      const replacement = Buffer.from(changed,'utf8');
+      if (replacement.toString('utf8') !== changed || replacement.length > prepared.maxBodyBytes) return false;
+      const accepted = await bridge.call({op:'accept',ticket,body:changed});
+      ticket = undefined;
+      // Native accept is the consent linearization point. A subsequent
+      // revoke cannot recall a result already committed by the native gate.
+      if (!live() || accepted?.body !== changed) return false;
+      try { return replaceBufferedBody(req,original,replacement,strip); }
+      catch { req.destroy(); return false; }
+    } catch {
+      // Policy refusal, invalid data, runner error and bridge timeout all
+      // preserve the buffered original; no retry or alternate route.
+      return false;
+    } finally {
+      if (ticket !== undefined) {
+        try { await bridge.call({op:'cancel',ticket}); } catch {}
+      }
+      req.off('aborted',abort); req.off('error',abort);
+      res.off('close',abort); routeSocket?.off('close',abort);
+      busy = false;
+    }
+  };
+}
+module.exports = { createRequestScripts, bodyLength };

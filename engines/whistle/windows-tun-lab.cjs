@@ -29,8 +29,21 @@ async function serve(dir) {
   const origin = https.createServer({ key: certs.key, cert: certs.cert }, (req, res) => {
     fs.appendFileSync(path.join(dir, 'origin-requests'), req.method + ' ' + (req.headers.host || '') + req.url + '\n');
     const [pathname, rawQuery = ''] = req.url.split('?');
-    if (!['/netverge-proof', '/demo', '/demo/other', '/changed'].includes(pathname) || req.headers['proxy-authorization'] || req.headers['x-whistle-tunnel-data']) {
+    if (!['/netverge-proof', '/demo', '/demo/other', '/changed', '/script-body', '/script-other'].includes(pathname) || req.headers['proxy-authorization'] || req.headers['x-whistle-tunnel-data']) {
       res.writeHead(400).end();
+      return;
+    }
+    if (pathname === '/script-body' || pathname === '/script-other') {
+      const chunks = [];
+      let size = 0;
+      req.on('data', chunk => {
+        size += chunk.length;
+        if (size > 262144) req.destroy(); else chunks.push(chunk);
+      });
+      req.on('end', () => {
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({body:Buffer.concat(chunks).toString('base64'),length:req.headers['content-length']}));
+      });
       return;
     }
     res.setHeader('X-Observed-Path', req.url);
@@ -138,7 +151,42 @@ function decodeHttpResponse(raw) {
   return { head, body: payload, chunked: false };
 }
 
+async function probeScript(dir, port, enabled) {
+  const exitLog = path.join(dir,'exit-observations');
+  const originLog = path.join(dir,'origin-requests');
+  const originCA = fs.readFileSync(path.join(dir,'origin-ca.pem'));
+  const workerCA = new X509Certificate(fs.readFileSync(path.join(dir,'whistle.der'))).toString();
+  const originLeaf = new X509Certificate(fs.readFileSync(path.join(dir,'origin-leaf.pem')));
+  const text = Buffer.from('hello 世界');
+  const cases = [
+    [selected,'/script-body',text,'text/plain; charset=utf-8',enabled],
+    [selected,'/script-other',text,'text/plain',false],
+    [bypass,'/script-body',text,'text/plain',false],
+    [selected,'/script-body',Buffer.from([0xff,0x00,0xfe]),'application/octet-stream',false],
+    [selected,'/script-body',Buffer.from([0xff,0xfe]),'text/plain',false],
+    [selected,'/script-body',Buffer.alloc(1025,120),'text/plain',false],
+  ];
+  for (const [host,target,body,type,change] of cases) {
+    const ip = await fakeAddress(port,host);
+    const beforeExit = fs.readFileSync(exitLog,'utf8');
+    const beforeOrigin = fs.readFileSync(originLog,'utf8');
+    const headers = 'Content-Type: ' + type + '\r\nContent-Length: ' + body.length + '\r\n';
+    const response = await dialTun(ip,host,443,host===selected?workerCA:originCA,20000,target,false,headers,{method:'POST',body});
+    assert.match(response.response,/^HTTP\/1\.[01] 200 /);
+    const observed = JSON.parse(decodeHttpResponse(response.raw).body.toString('utf8'));
+    const expected = change?Buffer.concat([body,Buffer.from('!')]):body;
+    assert.deepEqual(Buffer.from(observed.body,'base64'),expected,'upstream script body');
+    assert.equal(observed.length,String(expected.length),'upstream Content-Length');
+    assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
+    assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'POST '+authority+target+'\n'),'one origin POST');
+    if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
+    else assert.equal(response.fingerprint,originLeaf.fingerprint256);
+  }
+  console.log('PASS: request script '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit, TLS, scope and exact body length');
+}
+
 async function probe(dir, port, mode, rewrite) {
+  if (rewrite === 'script-on' || rewrite === 'script-off') return probeScript(dir,port,rewrite==='script-on');
   const log = path.join(dir, 'exit-observations');
   const originLog = path.join(dir, 'origin-requests');
   const originCA = fs.readFileSync(path.join(dir, 'origin-ca.pem'));

@@ -331,6 +331,22 @@ approved rules on unapproved edits, and compiling active module rewrites to
   calls or request mutation yet; the next increment must connect only admitted
   requests, handle cancellation and serialize actual forwarding against consent
   changes. Unit and same-revision Windows packaged acceptance required.
+- 8.7d3: first live request-body hook on the same admitted IncomingMessage,
+  before existing header/path rules and after terminal local-response planning.
+  Native broker chooses first approved and authorized matching body script in
+  module/declaration order. Exact host/path/method only, POST/PUT/PATCH with
+  fixed positive length at most 256 KiB, UTF-8 JSON/plain text, no compressed,
+  chunked, signed or binary bodies. Peek and immediately restore original bytes
+  before asynchronous execution; change only unread body and Content-Length
+  after native accept. Only URL without query, method, content type/length,
+  argument and admitted body enter the guest. Single worker invocation; busy,
+  denied, invalid, timeout and disconnect preserve original when live.
+  Native accept is the consent commit point; later revocation cannot recall
+  already committed in-flight results. No new upstream request or routing
+  change. Real Windows POST/TLS acceptance must verify original exit exactly
+  once, byte length, non-match/bypass, binary and oversize fallback, no consent,
+  revoke, source edit and timeout. Response/regex/other request types remain
+  deferred.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

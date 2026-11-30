@@ -75,6 +75,7 @@ switch ($Action) {
             $null = Get-VerifiedFile 'worker/local-response.cjs'
             $null = Get-VerifiedFile 'worker/ca-integrity.cjs'
             $null = Get-VerifiedFile 'worker/script-bridge.cjs'
+            $null = Get-VerifiedFile 'worker/request-script.cjs'
             Assert-ScriptPayload
             $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Bootstrap)
             if (!(Test-Path -LiteralPath $configPath)) {
