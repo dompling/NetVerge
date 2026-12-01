@@ -42,6 +42,7 @@ on:
       - 'engines/whistle/route-worker.cjs'
       - 'engines/whistle/script-bridge*.cjs'
       - 'engines/whistle/request-script*.cjs'
+      - 'engines/whistle/response-script.test.cjs'
       - 'engines/whistle/rewrite-rules.cjs'
       - 'engines/whistle/url-regex.cjs'
       - 'engines/whistle/rewrite-plan.test.cjs'
@@ -88,6 +89,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.3'
+      - name: Check engine and acceptance JavaScript syntax
+        shell: bash
+        working-directory: netverge
+        run: |
+          git ls-files -z -- 'engines/whistle/*.cjs' 'engines/mihomo-route/*.cjs' 'engines/mihomo-route-lab/*.cjs' 'engines/script-runner/*.cjs' |
+            while IFS= read -r -d '' file; do
+              echo "Checking $file"
+              node --check "$file"
+            done
       - name: Verify streamed response body rewriting
         working-directory: netverge
         run: node --test engines/whistle/body-rewrite-flush.test.cjs engines/whistle/rewrite-plan.test.cjs engines/whistle/script-bridge.test.cjs engines/whistle/request-script.test.cjs engines/whistle/response-script.test.cjs

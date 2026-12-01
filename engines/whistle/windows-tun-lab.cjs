@@ -243,7 +243,8 @@ async function probeResponseScript(dir,port,enabled) {
     assert.equal(/^etag:/im.test(observed.head),!change,'ETag retained only on unchanged response');
     const actualEncoding = observed.head.match(/^content-encoding:\s*([^\r\n]+)/im)?.[1].trim();
     assert.equal(actualEncoding,change?undefined:encoding,'Content-Encoding: '+target);
-    assert.match(observed.head,new RegExp('^content-length:\\s*'+expected.length+'\\s*
+    const actualLength = observed.head.match(/^content-length:[ \t]*(\d+)[ \t]*\r?$/im)?.[1];
+    assert.equal(actualLength, String(expected.length), 'Content-Length: '+target);
     assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
     assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'GET '+authority+target+'\n'),'one origin GET');
     if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);

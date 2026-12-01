@@ -33,6 +33,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
+      - name: Check engine and acceptance JavaScript syntax
+        shell: bash
+        run: |
+          git ls-files -z -- 'engines/whistle/*.cjs' 'engines/mihomo-route/*.cjs' 'engines/mihomo-route-lab/*.cjs' 'engines/script-runner/*.cjs' |
+            while IFS= read -r -d '' file; do
+              echo "Checking $file"
+              node --check "$file"
+            done
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}

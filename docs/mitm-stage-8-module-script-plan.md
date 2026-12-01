@@ -380,6 +380,12 @@ approved rules on unapproved edits, and compiling active module rewrites to
   exclusions remain unchanged. Unit tests and packaged Windows TLS
   probes verify each supported encoding, original-wire fallback,
   malformed data and decompression limits.
+  Acceptance correction: fix the truncated dynamic Content-Length regex
+  in the native TLS fixture using a static header parser and exact decimal
+  comparison. Both automatic core and manual desktop acceptance now check
+  syntax of tracked engine/fixture CJS before expensive compilation or package
+  download. A syntax failure must fail the job, not be ignored. All existing
+  encoded-byte, header, original-route and TLS assertions remain required.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,
