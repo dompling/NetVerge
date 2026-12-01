@@ -263,9 +263,11 @@ scripts:
         let authorize = |grants: &mut ScriptAuthorizations| grants.authorize(&snap, &review()?, id, &digest);
         assert!(prepare(&mut grants).is_err());
         authorize(&mut grants)?;
-        let ticket = request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone())?
+        let ticket = request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), "http-request")?
             .context("expected approved matching body script")?;
         assert_eq!(ticket.source, source);
+        assert_eq!(ticket.phase(), "http-request");
+        assert!(request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), "http-response")?.is_none());
         assert_eq!(ticket.argument(), Some("test"));
         assert_eq!(ticket.timeout_ms(), 2000);
         assert_eq!(ticket.max_body_bytes(), 1024);

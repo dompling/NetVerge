@@ -79,12 +79,11 @@ function replaceBufferedBody(req, original, replacement, strip) {
   return true;
 }
 
-function createRequestScripts({ bridge, run, strip }) {
-  let busy = false;
+function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) {
   return async function apply(req, res, authority, pathname, isLive, routeSocket) {
     const length = bodyLength(req);
-    if (!bridge || busy || !length || !isLive()) return false;
-    busy = true;
+    if (!bridge || execution.busy || !length || !isLive()) return false;
+    execution.busy = true;
     let ticket;
     const controller = new AbortController();
     const signal = controller.signal;
@@ -134,8 +133,53 @@ function createRequestScripts({ bridge, run, strip }) {
       }
       req.off('aborted',abort); req.off('error',abort);
       res.off('close',abort); routeSocket?.off('close',abort);
-      busy = false;
+      execution.busy = false;
     }
   };
 }
-module.exports = { createRequestScripts, bodyLength };
+// Shares the single worker execution slot with request scripts; never
+// overlap native prepare/accept ticket sequences or start a second runner.
+function createResponseScripts({bridge,run,execution}) {
+  return async function apply(req,res,authority,pathname,isLive,routeSocket,response) {
+    if (!bridge || execution.busy || !isLive() || res.destroyed) return null;
+    const size = Buffer.byteLength(response.body);
+    if (!size || size > MAX_BODY) return null;
+    execution.busy = true;
+    let ticket;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const abort = () => controller.abort();
+    res.once('close',abort);
+    routeSocket?.once('close',abort);
+    const live = () => !signal.aborted && !res.destroyed && !res.writableEnded && isLive();
+    try {
+      const prepared = await bridge.call({op:'prepare_response',status:response.status,scope:{
+        host:authority.slice(0,-4),path:pathname,method:req.method,bodyLen:size,
+      }});
+      if (prepared == null) return null;
+      ticket = prepared.ticket;
+      if (!live() || !Number.isInteger(ticket) || prepared.phase !== 'http-response' ||
+          !prepared.requiresBody || size > prepared.maxBodyBytes || typeof prepared.source !== 'string') return null;
+      const input = {source:prepared.source,phase:'http-response',timeoutMs:prepared.timeoutMs,
+        request:{url:'https://'+authority.slice(0,-4)+pathname,method:req.method,headers:{}},
+        response:{status:response.status,headers:{'Content-Type':response.contentType,'Content-Length':String(size)},body:response.body},
+        ...(prepared.argument == null ? {} : {argument:prepared.argument})};
+      const result = await run(input,{signal});
+      if (!live() || !result?.ok || typeof result.result?.body !== 'string') return null;
+      const changed = result.result.body;
+      const bytes = Buffer.from(changed,'utf8');
+      if (bytes.toString('utf8') !== changed || bytes.length > prepared.maxBodyBytes) return null;
+      const accepted = await bridge.call({op:'accept',ticket,body:changed});
+      ticket = undefined;
+      return live() && accepted?.body === changed ? changed : null;
+    } catch {
+      return null;
+    } finally {
+      if (ticket !== undefined) { try { await bridge.call({op:'cancel',ticket}); } catch {} }
+      res.off('close',abort);
+      routeSocket?.off('close',abort);
+      execution.busy = false;
+    }
+  };
+}
+module.exports = { createRequestScripts, createResponseScripts, bodyLength };

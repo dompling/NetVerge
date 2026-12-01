@@ -355,6 +355,18 @@ approved rules on unapproved edits, and compiling active module rewrites to
   and test malformed wire messages independently of authorization state.
   Earlier green workflow status is not proof that the Rust suite passed;
   require actual test summaries and a same-revision packaged regression.
+- 8.7e1: live response body scripts reuse the bounded existing response
+  rewrite buffer and native script gate, with a distinct response prepare
+  operation and phase-bound ticket. Only positive fixed-length uncompressed
+  UTF-8 JSON/plain-text 2xx responses, excluding 204/205/206, HEAD,
+  signed, partial, binary and streaming bodies. Script sees sanitized
+  request URL without query/method and response status/type/length/body.
+  One shared execution slot across request/response, original payload on
+  denial/failure, no upstream replay. Script result precedes literal
+  module/local body rewrites; terminal local responses bypass script.
+  Existing synchronous body rewrite path is retained. Test live Windows
+  response mutation, consent, expiry, binary/gzip/oversize, original exit,
+  Content-Length and ETag, with no response header/status writes.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

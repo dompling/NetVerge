@@ -29,8 +29,19 @@ async function serve(dir) {
   const origin = https.createServer({ key: certs.key, cert: certs.cert }, (req, res) => {
     fs.appendFileSync(path.join(dir, 'origin-requests'), req.method + ' ' + (req.headers.host || '') + req.url + '\n');
     const [pathname, rawQuery = ''] = req.url.split('?');
-    if (!['/netverge-proof', '/demo', '/demo/other', '/changed', '/script-body', '/script-other'].includes(pathname) || req.headers['proxy-authorization'] || req.headers['x-whistle-tunnel-data']) {
+    if (!['/netverge-proof', '/demo', '/demo/other', '/changed', '/script-body', '/script-other', '/script-response', '/script-response-other'].includes(pathname) || req.headers['proxy-authorization'] || req.headers['x-whistle-tunnel-data']) {
       res.writeHead(400).end();
+      return;
+    }
+    if (pathname === '/script-response' || pathname === '/script-response-other') {
+      const raw = rawQuery === 'oversize=1' ? Buffer.alloc(1025,120) :
+        rawQuery === 'invalid=1' ? Buffer.from([255,254]) : Buffer.from('hello 世界');
+      const payload = rawQuery === 'gzip=1' ? zlib.gzipSync(raw) : raw;
+      const headers = {'Content-Type':rawQuery==='binary=1'?'application/octet-stream':'text/plain; charset=utf-8',
+        'Content-Length':String(payload.length),'ETag':'"original-script-response"'};
+      if (rawQuery==='gzip=1') headers['Content-Encoding']='gzip';
+      res.writeHead(200,headers);
+      res.end(payload);
       return;
     }
     if (pathname === '/script-body' || pathname === '/script-other') {
@@ -185,7 +196,44 @@ async function probeScript(dir, port, enabled) {
   console.log('PASS: request script '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit, TLS, scope and exact body length');
 }
 
+async function probeResponseScript(dir,port,enabled) {
+  const exitLog = path.join(dir,'exit-observations');
+  const originLog = path.join(dir,'origin-requests');
+  const originCA = fs.readFileSync(path.join(dir,'origin-ca.pem'));
+  const workerCA = new X509Certificate(fs.readFileSync(path.join(dir,'whistle.der'))).toString();
+  const originLeaf = new X509Certificate(fs.readFileSync(path.join(dir,'origin-leaf.pem')));
+  const text = Buffer.from('hello 世界');
+  const cases = [
+    [selected,'/script-response',text,enabled],
+    [selected,'/script-response-other',text,false],
+    [bypass,'/script-response',text,false],
+    [selected,'/script-response?binary=1',text,false],
+    [selected,'/script-response?invalid=1',Buffer.from([255,254]),false],
+    [selected,'/script-response?oversize=1',Buffer.alloc(1025,120),false],
+    [selected,'/script-response?gzip=1',text,false],
+  ];
+  for (const [host,target,body,change] of cases) {
+    const ip = await fakeAddress(port,host);
+    const beforeExit = fs.readFileSync(exitLog,'utf8');
+    const beforeOrigin = fs.readFileSync(originLog,'utf8');
+    const response = await dialTun(ip,host,443,host===selected?workerCA:originCA,20000,target);
+    assert.match(response.response,/^HTTP\/1\.[01] 200 /);
+    const observed = decodeHttpResponse(response.raw);
+    const expected = change?Buffer.concat([body,Buffer.from('!')]):body;
+    const gzip = target.endsWith('gzip=1');
+    assert.deepEqual(gzip?zlib.gunzipSync(observed.body):observed.body,expected,'client response script body');
+    assert.equal(/^etag:/im.test(observed.head),!change,'ETag retained only on unchanged response');
+    if (gzip) assert.match(observed.head,/^content-encoding:\s*gzip/im);
+    assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
+    assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'GET '+authority+target+'\n'),'one origin GET');
+    if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
+    else assert.equal(response.fingerprint,originLeaf.fingerprint256);
+  }
+  console.log('PASS: response script '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit, TLS, scope and framing');
+}
+
 async function probe(dir, port, mode, rewrite) {
+  if (rewrite === 'response-script-on' || rewrite === 'response-script-off') return probeResponseScript(dir,port,rewrite==='response-script-on');
   if (rewrite === 'script-on' || rewrite === 'script-off') return probeScript(dir,port,rewrite==='script-on');
   const log = path.join(dir, 'exit-observations');
   const originLog = path.join(dir, 'origin-requests');

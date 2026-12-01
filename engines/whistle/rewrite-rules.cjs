@@ -386,12 +386,12 @@ function createRewriteEngine({ dataDir, hosts, strip }) {
     recordMatchedIds(entry, diag['url-path'], [ruleId]);
   }
 
-  function applyBodyRules(req, res, matched, entry) {
+  function applyBodyRules(req, res, matched, entry, script = null) {
     installBodyRewrite(req, res, matched, () => {
       entry.bodyRule = true;
       bodyHits = Math.min(bodyHits + 1, 0xfffffffe);
       recordMatchedIds(entry, diag['response-body'], matched.map(r => r.id));
-    });
+    }, script);
   }
 
   function sendLocalResponse(req, res, localRule, entry) {

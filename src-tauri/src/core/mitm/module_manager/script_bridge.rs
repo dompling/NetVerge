@@ -25,6 +25,7 @@ enum Message {
     // a unit variant can silently ignore extra keys in an internally tagged enum.
     Ping {},
     PrepareMatched { scope: RequestScope },
+    PrepareResponse { scope: RequestScope, status: u16 },
     Accept { ticket: u32, body: Option<String> },
     Cancel { ticket: u32 },
 }
@@ -83,16 +84,28 @@ impl Bridge {
         let ctx = Context { mitm_dir: &self.data, workspace: &snapshot,
             active_hosts: &self.hosts, worker_session: &self.session };
         let result = match message {
-            Message::PrepareMatched { scope } => {
+            message @ (Message::PrepareMatched { .. } | Message::PrepareResponse { .. }) => {
                 ensure!(self.pending.is_none(), "script bridge busy");
+                let (scope, phase) = match message {
+                    Message::PrepareMatched { scope } => {
+                        ensure!(matches!(scope.method.as_str(), "POST" | "PUT" | "PATCH"), "unsupported request method");
+                        (scope, "http-request")
+                    }
+                    Message::PrepareResponse { scope, status } => {
+                        ensure!(matches!(scope.method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")
+                            && (200..=299).contains(&status) && !matches!(status, 204 | 205 | 206),
+                            "unsupported response scope");
+                        (scope, "http-response")
+                    }
+                    _ => anyhow::bail!("invalid prepare message"),
+                };
                 ensure!(scope.host.len() <= 253 && scope.path.len() <= 4096
-                    && matches!(scope.method.as_str(), "POST" | "PUT" | "PATCH")
                     && scope.body_len.is_some_and(|len| (1..=262_144).contains(&len)),
-                    "unsupported request body scope");
-                match request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone())? {
+                    "unsupported body scope");
+                match request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), phase)? {
                     Some(prepared) => {
                         let value = json!({"ticket": id, "source": &prepared.source,
-                            "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
+                            "phase": prepared.phase(), "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
                             "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()});
                         self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
                         value
@@ -168,6 +181,7 @@ mod tests {
         for message in [
             json!({"op":"ping"}),
             json!({"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"POST","bodyLen":3}}),
+            json!({"op":"prepare_response","status":200,"scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":3}}),
             json!({"op":"accept","ticket":1,"body":"new"}),
             json!({"op":"accept","ticket":1,"body":null}),
             json!({"op":"cancel","ticket":1}),

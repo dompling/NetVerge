@@ -149,6 +149,7 @@ pub(super) mod request_gate {
         pub fn argument(&self) -> Option<&str> { self.pin.entry.argument.as_deref() }
         pub fn max_body_bytes(&self) -> usize { self.pin.entry.max_size.unwrap_or(262_144) as usize }
         pub fn requires_body(&self) -> bool { self.pin.entry.requires_body }
+        pub fn phase(&self) -> &str { &self.pin.entry.kind }
     }
 
     fn checked_pin(
@@ -192,12 +193,12 @@ pub(super) mod request_gate {
         result
     }
 
-    fn matches_request(pin: &PinnedScript, scope: &RequestScope) -> bool {
+    fn matches_scope(pin: &PinnedScript, scope: &RequestScope, phase: &str) -> bool {
         let cond = &pin.entry.condition;
         // The first gate deliberately supports exact path/host matching only.
         // User-supplied regex is deferred to the existing bounded matcher in
         // the worker integration; never broaden a regex to a host-wide rule.
-        pin.entry.kind == "http-request"
+        pin.entry.kind == phase
             && cond.regex.is_none()
             && cond.host == scope.host
             && scope.path.starts_with('/')
@@ -219,8 +220,19 @@ pub(super) mod request_gate {
         script_id: &str,
         scope: RequestScope,
     ) -> Result<PreparedRequestScript> {
+        prepare_phase(grants, ctx, module_id, script_id, scope, "http-request")
+    }
+
+    fn prepare_phase(
+        grants: &mut ScriptAuthorizations,
+        ctx: &Context<'_>,
+        module_id: &str,
+        script_id: &str,
+        scope: RequestScope,
+        phase: &str,
+    ) -> Result<PreparedRequestScript> {
         let (pin, digest, grant_serial, source) = checked_pin(grants, ctx, module_id, script_id)?;
-        ensure!(matches_request(&pin, &scope), "request outside approved script scope");
+        ensure!(matches_scope(&pin, &scope, phase), "request outside approved script scope");
         Ok(PreparedRequestScript {
             module_id: module_id.to_owned(), pin, grant_serial, digest,
             workspace: ctx.workspace.clone(), worker_session: ctx.worker_session.to_owned(),
@@ -234,7 +246,9 @@ pub(super) mod request_gate {
         grants: &mut ScriptAuthorizations,
         ctx: &Context<'_>,
         scope: RequestScope,
+        phase: &str,
     ) -> Result<Option<PreparedRequestScript>> {
+        ensure!(matches!(phase, "http-request" | "http-response"), "unsupported script phase");
         grants.select(ctx.workspace);
         if grants.digests.is_empty() || scope.body_len.is_none() {
             return Ok(None);
@@ -246,8 +260,8 @@ pub(super) mod request_gate {
         let store = read_approval_store(ctx.mitm_dir, uid)?;
         for module in view.modules.iter().filter(|m| m.script_authorized) {
             if let Some(entry) = store.modules.get(&module.id) {
-                if let Some(pin) = entry.approved_scripts.iter().find(|pin| matches_request(pin, &scope)) {
-                    return prepare(grants, ctx, &module.id, &pin.entry.id, scope).map(Some);
+                if let Some(pin) = entry.approved_scripts.iter().find(|pin| matches_scope(pin, &scope, phase)) {
+                    return prepare_phase(grants, ctx, &module.id, &pin.entry.id, scope, phase).map(Some);
                 }
             }
         }
@@ -271,7 +285,7 @@ pub(super) mod request_gate {
         let (pin, digest, serial, source) = checked_pin(grants, ctx, &prepared.module_id, &prepared.pin.entry.id)?;
         ensure!(serial == prepared.grant_serial && digest == prepared.digest
             && pin == prepared.pin && source == prepared.source
-            && matches_request(&pin, scope) && Instant::now() < prepared.deadline,
+            && matches_scope(&pin, scope, &prepared.pin.entry.kind) && Instant::now() < prepared.deadline,
             "script consent or source changed during execution");
         if let Some(body) = &output_body {
             ensure!(prepared.requires_body() && scope.body_len.is_some()

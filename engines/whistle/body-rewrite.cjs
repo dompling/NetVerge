@@ -107,8 +107,8 @@ function validateBodyRule(rule, validHost, allowWholeMatch = false) {
   return rule;
 }
 
-function installBodyRewrite(req, res, matched, onHit) {
-  if (!matched.length || req.method === 'HEAD') return;
+function installBodyRewrite(req, res, matched, onHit, script = null) {
+  if ((!matched.length && !script) || req.method === 'HEAD') return;
   const rawWriteHead = res.writeHead;
   const rawFlushHeaders = res.flushHeaders;
   const rawWrite = res.write;
@@ -122,6 +122,10 @@ function installBodyRewrite(req, res, matched, onHit) {
   let charset = 'utf-8';
   let total = 0;
   const chunks = [];
+  let scriptEligible = false;
+  let ending = false;
+  let bufferTimer;
+  res.once('close', () => { clearTimeout(bufferTimer); chunks.length = 0; });
 
   function finishEnd(buf, cb) {
     return typeof cb === 'function' ? rawEnd.call(res, buf, cb) : rawEnd.call(res, buf);
@@ -138,6 +142,7 @@ function installBodyRewrite(req, res, matched, onHit) {
   function abandonToStream() {
     buffering = false;
     passthrough = true;
+    clearTimeout(bufferTimer);
     flushHead(savedExplicit);
     for (const part of chunks.splice(0)) rawWrite.call(res, part);
   }
@@ -151,7 +156,16 @@ function installBodyRewrite(req, res, matched, onHit) {
     const clRaw = getHeader(this, explicit, 'content-length').trim();
     const cl = clRaw ? Number(clRaw) : NaN;
     const parsedCharset = parseCharset(ct);
-    if ((code >= 100 && code < 200) || code === 204 || code === 205 || code === 206 || code === 304 ||
+    // Only fixed-length, unsigned identity UTF-8 JSON/plain text 2xx
+    // responses qualify for scripts. Existing rewrite rules keep their own
+    // broader eligibility and synchronous streaming behavior.
+    scriptEligible = Boolean(script) && code >= 200 && code <= 299 &&
+      ![204,205,206].includes(code) && ce === 'identity' &&
+      /^(?:application\/(?:json|[a-z0-9.+-]+\+json)|text\/plain)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(ct) &&
+      /^[1-9]\d{0,5}$/.test(clRaw) && cl <= MAX_BODY_BYTES &&
+      !['transfer-encoding','trailer','content-range','content-md5','digest','content-digest','repr-digest','signature','signature-input']
+        .some(name => getHeader(this, explicit, name));
+    if ((!matched.length && !scriptEligible) || (code >= 100 && code < 200) || code === 204 || code === 205 || code === 206 || code === 304 ||
         STREAM_TYPES.test(ct) || (ct && !TEXT_TYPES.test(ct)) || !ce || !parsedCharset ||
         (Number.isFinite(cl) && cl > MAX_BODY_BYTES)) {
       passthrough = true;
@@ -163,6 +177,11 @@ function installBodyRewrite(req, res, matched, onHit) {
     savedExplicit = explicit;
     encoding = ce;
     charset = parsedCharset;
+    // Bound extra latency for script-only buffering. Existing body rules
+    // retain their established timeout/stream behavior.
+    if (scriptEligible && !matched.length) bufferTimer = setTimeout(() => {
+      if (buffering && !this.destroyed) abandonToStream();
+    }, 2000);
     return this;
   };
 
@@ -173,6 +192,7 @@ function installBodyRewrite(req, res, matched, onHit) {
   }
 
   res.write = function(chunk, enc, cb) {
+    if (ending) return false;
     if (!buffering) return rawWrite.apply(this, arguments);
     if (chunk == null) return true;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof enc === 'string' ? enc : 'utf8');
@@ -188,6 +208,7 @@ function installBodyRewrite(req, res, matched, onHit) {
   };
 
   res.end = function(chunk, enc, cb) {
+    if (ending) return this;
     if (typeof chunk === 'function') { cb = chunk; chunk = null; enc = undefined; }
     else if (typeof enc === 'function') { cb = enc; enc = undefined; }
     if (!buffering) {
@@ -206,6 +227,7 @@ function installBodyRewrite(req, res, matched, onHit) {
       total += buf.length;
     }
     buffering = false;
+    clearTimeout(bufferTimer);
     const rawBody = Buffer.concat(chunks.splice(0), total);
     let originalText;
     try {
@@ -216,8 +238,11 @@ function installBodyRewrite(req, res, matched, onHit) {
       flushHead(savedExplicit);
       return finishEnd(rawBody, cb);
     }
-    let text = originalText;
+    const finish = (scriptText) => {
+    if (this.destroyed || this.writableEnded) return this;
+    let text = typeof scriptText === 'string' ? scriptText : originalText;
     let hit = false;
+    const scriptHit = typeof scriptText === 'string' && scriptText !== originalText;
     for (const { search, value, match_whole: matchWhole } of matched) {
       if (matchWhole) {
         if (text === search) {
@@ -244,15 +269,27 @@ function installBodyRewrite(req, res, matched, onHit) {
       text = text.replaceAll(search, () => value);
       hit = true;
     }
-    if (!hit || Buffer.byteLength(text) > MAX_BODY_BYTES) {
+    if ((!hit && !scriptHit) || Buffer.byteLength(text) > MAX_BODY_BYTES) {
       flushHead(savedExplicit);
       return finishEnd(rawBody, cb);
     }
     const out = Buffer.from(text, 'utf8');
     const updated = rewriteHeadersForBody(this, savedExplicit, out.length, charset !== 'utf-8');
-    onHit();
+    if (hit) onHit();
     flushHead(updated);
     return finishEnd(out, cb);
+    };
+    if (scriptEligible && rawBody.length === Number(getHeader(this, savedExplicit, 'content-length')) &&
+        Buffer.from(originalText, 'utf8').equals(rawBody)) {
+      ending = true;
+      // The same bounded buffer powers both scripts and existing rewrites.
+      // Apply the script first, then existing module/local literal rules.
+      Promise.resolve().then(() => script({
+        status: savedStatus, body: originalText, contentType: getHeader(this, savedExplicit, 'content-type')
+      })).then(finish, () => finish(null)).catch(() => this.destroy());
+      return this;
+    }
+    return finish(null);
   };
 }
 

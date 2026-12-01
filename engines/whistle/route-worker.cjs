@@ -9,7 +9,7 @@ const { readVerifiedCa } = require('./ca-integrity.cjs');
 const { createRewriteEngine, validHost } = require('./rewrite-rules.cjs');
 const { createResponsePreview } = require('./body-rewrite.cjs');
 const { createScriptBridge } = require('./script-bridge.cjs');
-const { createRequestScripts, bodyLength } = require('./request-script.cjs');
+const { createRequestScripts, createResponseScripts, bodyLength } = require('./request-script.cjs');
 if (process.platform !== 'win32') process.umask(0o077);
 const settings = JSON.parse(process.env.NETVERGE_MITM_WORKER_CONFIG || '{}');
 delete process.env.NETVERGE_MITM_WORKER_CONFIG;
@@ -34,9 +34,10 @@ function strip(req, name) {
   }
 }
 const rewrites = createRewriteEngine({ dataDir, hosts, strip });
-const requestScripts = createRequestScripts({ bridge:scriptBridge, strip,
-  run: (input, options) => require('../script-runner/runner.cjs').runScript(input, options),
-});
+const scriptExecution = {busy:false};
+const runScript = (input, options) => require('../script-runner/runner.cjs').runScript(input, options);
+const requestScripts = createRequestScripts({bridge:scriptBridge,strip,run:runScript,execution:scriptExecution});
+const responseScripts = createResponseScripts({bridge:scriptBridge,run:runScript,execution:scriptExecution});
 let nextRequestId = 1;
 const recentRequests = [], REDACTED = '[redacted]';
 const isSensitiveHeader = name =>
@@ -278,7 +279,10 @@ server.emit = function(event, ...args) {
     const forward = () => {
       rewrites.applyRequestRules(req, plan.request, entry);
       entry.requestHeaders = sanitizeHeaders(req.headers);
-      rewrites.applyBodyRules(req, res, plan.body, entry);
+      const responseScript = scriptBridge ? response => responseScripts(req,res,authority,pathname,
+        () => admission.active && admission.route.active && sameAuthority(req,authority),
+        admission.route.socket,response) : null;
+      rewrites.applyBodyRules(req, res, plan.body, entry, responseScript);
       rewrites.applyResponseRules(res, plan.response, entry);
       rewrites.applyPathRules(req, plan.pathTarget, entry, plan.pathRuleId);
       return emit.call(this, event, ...args);

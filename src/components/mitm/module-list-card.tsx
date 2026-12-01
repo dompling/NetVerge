@@ -215,8 +215,9 @@ export function ModuleListCard() {
               <Alert severity="warning">
                 Review the exact local source before consenting. Scripts may read matched HTTP metadata and,
                 when requested, body content. This build executes the first authorized matching request-body
-                script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests; response, regex,
-                URL/header changes and streaming requests are not supported yet.
+                script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests, and the first
+                matching script for fixed-length uncompressed UTF-8 JSON or plain-text 2xx responses.
+                Regex, URL/header changes and streaming bodies are not supported yet.
                 Consent expires on profile switch or app restart.
               </Alert>
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
