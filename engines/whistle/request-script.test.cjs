@@ -68,3 +68,30 @@ test('binary and invalid UTF-8 never enter bridge',async t=>{
     assert.deepEqual(Buffer.from(value.body,'base64'),body);
   }
 });
+
+test('regex candidates use existing NFA in declaration order and cancel unmatched selection',async()=>{
+  const {prepareForUrl,scriptMatchUrl}=require('./request-script.cjs');
+  const calls=[];
+  const bridge={async call(message){
+    calls.push(message);
+    if(message.op==='prepare_matched')return {ticket:1,candidates:['^https://api\\.example\\.test/demo\\?go=1$','/demo\\?go=2$',null]};
+    if(message.op==='select_matched')return {ticket:2,source:'$done()'};
+    return {};
+  }};
+  const original=scriptMatchUrl('api.example.test:443','/demo?go=2','/demo');
+  assert.equal(original,'https://api.example.test/demo?go=2');
+  assert.equal(scriptMatchUrl('api.example.test:443','https://other.test/demo','/demo'),null);
+  assert.equal((await prepareForUrl(bridge,{op:'prepare_matched'},original,()=>true)).ticket,2);
+  assert.equal(calls[1].index,1);
+  calls.length=0;
+  await prepareForUrl(bridge,{op:'prepare_matched'},'https://api.example.test/demo?skip=1',()=>true);
+  assert.equal(calls[1].index,2);
+  const denied={async call(message){
+    calls.push(message);
+    return message.op==='prepare_matched'?{ticket:3,candidates:['^/never$']}:{}; 
+  }};
+  calls.length=0;
+  assert.equal(await prepareForUrl(denied,{op:'prepare_matched'},original,()=>true),null);
+  assert.deepEqual(calls.map(x=>x.op),['prepare_matched','cancel']);
+  assert.equal(calls[1].ticket,3);
+});

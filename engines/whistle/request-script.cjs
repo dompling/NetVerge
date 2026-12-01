@@ -1,5 +1,6 @@
 'use strict';
 
+const { getCompiledRegex } = require('./url-regex.cjs');
 const MAX_BODY = 256 * 1024;
 const METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
@@ -79,8 +80,40 @@ function replaceBufferedBody(req, original, replacement, strip) {
   return true;
 }
 
+// Same original URL representation as declarative rewrite planning; never
+// expose the raw query to the guest. Capture before request rewrites.
+function scriptMatchUrl(authority, rawTarget, pathname) {
+  try {
+    const origin = 'https://' + authority.slice(0,-4);
+    const target = new URL(rawTarget,origin);
+    if (target.origin !== origin || target.username || target.password || target.hash || target.pathname !== pathname) return null;
+    const query = rawTarget.indexOf('?');
+    return origin + pathname + (query < 0 ? '' : rawTarget.slice(query));
+  } catch { return null; }
+}
+
+async function prepareForUrl(bridge, message, url, live) {
+  if (!url || !live()) return null;
+  const answer = await bridge.call(message);
+  if (!Array.isArray(answer?.candidates)) return answer;
+  const ticket = answer.ticket;
+  if (!Number.isInteger(ticket)) return null;
+  let consumed = false;
+  try {
+    if (!live() || !answer.candidates.length || answer.candidates.length > 128) return null;
+    const index = answer.candidates.findIndex(pattern =>
+      pattern === null || (typeof pattern === 'string' && getCompiledRegex(pattern)?.(url)));
+    if (index < 0) return null;
+    const selected = await bridge.call({op:'select_matched',ticket,index});
+    consumed = true;
+    return selected;
+  } finally {
+    if (!consumed) { try { await bridge.call({op:'cancel',ticket}); } catch {} }
+  }
+}
+
 function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) {
-  return async function apply(req, res, authority, pathname, isLive, routeSocket) {
+  return async function apply(req, res, authority, pathname, isLive, routeSocket, matchUrl = scriptMatchUrl(authority,req.url,pathname)) {
     const length = bodyLength(req);
     if (!bridge || execution.busy || !length || !isLive()) return false;
     execution.busy = true;
@@ -98,9 +131,9 @@ function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) 
       if (!original || !live()) return false;
       const body = original.toString('utf8');
       if (!Buffer.from(body,'utf8').equals(original)) return false;
-      const prepared = await bridge.call({op:'prepare_matched',scope:{
+      const prepared = await prepareForUrl(bridge,{op:'prepare_matched',scope:{
         host:authority.slice(0,-4),path:pathname,method:req.method,bodyLen:original.length,
-      }});
+      }},matchUrl,live);
       if (prepared == null) return false;
       ticket = prepared.ticket;
       if (!live() || !Number.isInteger(ticket) || !prepared.requiresBody ||
@@ -140,7 +173,7 @@ function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) 
 // Shares the single worker execution slot with request scripts; never
 // overlap native prepare/accept ticket sequences or start a second runner.
 function createResponseScripts({bridge,run,execution}) {
-  return async function apply(req,res,authority,pathname,isLive,routeSocket,response) {
+  return async function apply(req,res,authority,pathname,isLive,routeSocket,response,matchUrl = scriptMatchUrl(authority,req.url,pathname)) {
     if (!bridge || execution.busy || !isLive() || res.destroyed) return null;
     const size = Buffer.byteLength(response.body);
     if (!size || size > MAX_BODY) return null;
@@ -153,9 +186,9 @@ function createResponseScripts({bridge,run,execution}) {
     routeSocket?.once('close',abort);
     const live = () => !signal.aborted && !res.destroyed && !res.writableEnded && isLive();
     try {
-      const prepared = await bridge.call({op:'prepare_response',status:response.status,scope:{
+      const prepared = await prepareForUrl(bridge,{op:'prepare_response',status:response.status,scope:{
         host:authority.slice(0,-4),path:pathname,method:req.method,bodyLen:size,
-      }});
+      }},matchUrl,live);
       if (prepared == null) return null;
       ticket = prepared.ticket;
       if (!live() || !Number.isInteger(ticket) || prepared.phase !== 'http-response' ||
@@ -182,4 +215,4 @@ function createResponseScripts({bridge,run,execution}) {
     }
   };
 }
-module.exports = { createRequestScripts, createResponseScripts, bodyLength };
+module.exports = { createRequestScripts, createResponseScripts, bodyLength, scriptMatchUrl, prepareForUrl };

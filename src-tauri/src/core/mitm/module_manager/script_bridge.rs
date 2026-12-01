@@ -1,7 +1,7 @@
 //! Private child-process pipe RPC. Only admitted route-worker requests may
 //! use the request body gate; no HTTP listener or frontend command.
 use super::{SCRIPT_AUTHORIZATIONS, active_workspace_snapshot,
-    script_authorization::request_gate::{self, Context, PreparedRequestScript, RequestScope}};
+    script_authorization::request_gate::{self, Candidate, Context, PreparedRequestScript, RequestScope}};
 use crate::core::mitm::{Health, PUBLIC_STATE};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,8 +26,17 @@ enum Message {
     Ping {},
     PrepareMatched { scope: RequestScope },
     PrepareResponse { scope: RequestScope, status: u16 },
+    SelectMatched { ticket: u32, index: usize },
     Accept { ticket: u32, body: Option<String> },
     Cancel { ticket: u32 },
+}
+
+struct Selection {
+    id: u32,
+    scope: RequestScope,
+    phase: &'static str,
+    candidates: Vec<Candidate>,
+    deadline: Instant,
 }
 
 struct Pending {
@@ -45,14 +54,21 @@ pub(in crate::core::mitm) struct Bridge {
     alive: Arc<AtomicBool>,
     last_id: u32,
     pending: Option<Pending>,
+    selection: Option<Selection>,
     handshaken: bool,
+}
+
+fn prepared_value(id: u32, prepared: &PreparedRequestScript) -> Value {
+    json!({"ticket": id, "source": &prepared.source,
+        "phase": prepared.phase(), "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
+        "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()})
 }
 
 impl Bridge {
     pub(in crate::core::mitm) fn new(session: String, data: PathBuf, hosts: Vec<String>, generation: u64) -> (Self, Arc<AtomicBool>) {
         let alive = Arc::new(AtomicBool::new(true));
         (Self { session, data, hosts, generation, alive: alive.clone(),
-            last_id: 0, pending: None, handshaken: false }, alive)
+            last_id: 0, pending: None, selection: None, handshaken: false }, alive)
     }
 
     fn active(&self) -> bool {
@@ -74,9 +90,16 @@ impl Bridge {
         if self.pending.as_ref().is_some_and(|p| Instant::now() >= p.deadline) {
             self.pending = None;
         }
+        if self.selection.as_ref().is_some_and(|p| Instant::now() >= p.deadline) {
+            self.selection = None;
+        }
         if let Message::Cancel { ticket } = &message {
-            ensure!(self.pending.as_ref().is_some_and(|p| p.id == *ticket), "unknown ticket");
-            self.pending = None;
+            if self.selection.as_ref().is_some_and(|p| p.id == *ticket) {
+                self.selection = None;
+            } else {
+                ensure!(self.pending.as_ref().is_some_and(|p| p.id == *ticket), "unknown ticket");
+                self.pending = None;
+            }
             return Ok(json!({}));
         }
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
@@ -85,7 +108,7 @@ impl Bridge {
             active_hosts: &self.hosts, worker_session: &self.session };
         let result = match message {
             message @ (Message::PrepareMatched { .. } | Message::PrepareResponse { .. }) => {
-                ensure!(self.pending.is_none(), "script bridge busy");
+                ensure!(self.pending.is_none() && self.selection.is_none(), "script bridge busy");
                 let (scope, phase) = match message {
                     Message::PrepareMatched { scope } => {
                         ensure!(matches!(scope.method.as_str(), "POST" | "PUT" | "PATCH"), "unsupported request method");
@@ -102,16 +125,32 @@ impl Bridge {
                 ensure!(scope.host.len() <= 253 && scope.path.len() <= 4096
                     && scope.body_len.is_some_and(|len| (1..=262_144).contains(&len)),
                     "unsupported body scope");
-                match request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), phase)? {
-                    Some(prepared) => {
-                        let value = json!({"ticket": id, "source": &prepared.source,
-                            "phase": prepared.phase(), "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
-                            "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()});
-                        self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
-                        value
-                    }
-                    None => Value::Null,
+                let candidates = request_gate::candidates(&mut grants, &ctx, &scope, phase)?;
+                if candidates.is_empty() {
+                    Value::Null
+                } else if candidates[0].regex().is_none() {
+                    let candidate = candidates.into_iter().next().expect("nonempty candidates");
+                    let prepared = request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), phase, candidate)?;
+                    let value = prepared_value(id, &prepared);
+                    self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
+                    value
+                } else {
+                    let patterns: Vec<_> = candidates.iter().map(Candidate::regex).collect();
+                    let value = json!({"ticket": id, "candidates": patterns});
+                    self.selection = Some(Selection { id, scope, phase, candidates, deadline: Instant::now() + Duration::from_secs(10) });
+                    value
                 }
+            }
+            Message::SelectMatched { ticket, index } => {
+                ensure!(self.pending.is_none(), "script bridge busy");
+                let selection = self.selection.take().ok_or_else(|| anyhow::anyhow!("unknown selection"))?;
+                ensure!(selection.id == ticket, "unknown selection");
+                let candidate = selection.candidates.into_iter().nth(index).ok_or_else(|| anyhow::anyhow!("unknown candidate"))?;
+                let scope = selection.scope;
+                let prepared = request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), selection.phase, candidate)?;
+                let value = prepared_value(id, &prepared);
+                self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
+                value
             }
             Message::Accept { ticket, body } => {
                 let pending = self.pending.take().ok_or_else(|| anyhow::anyhow!("unknown ticket"))?;
@@ -123,6 +162,7 @@ impl Bridge {
         };
         if !self.active() || active_workspace_snapshot() != snapshot {
             self.pending = None;
+            self.selection = None;
             anyhow::bail!("script context changed");
         }
         Ok(result)
@@ -150,6 +190,7 @@ impl Drop for Bridge {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Release);
         self.pending = None;
+        self.selection = None;
     }
 }
 
@@ -185,6 +226,7 @@ mod tests {
             json!({"op":"accept","ticket":1,"body":"new"}),
             json!({"op":"accept","ticket":1,"body":null}),
             json!({"op":"cancel","ticket":1}),
+            json!({"op":"select_matched","ticket":1,"index":0}),
         ] {
             let valid = frame("session-a", 1, message.clone());
             assert!(serde_json::from_slice::<Frame>(&valid).is_ok());

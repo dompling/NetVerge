@@ -193,13 +193,12 @@ pub(super) mod request_gate {
         result
     }
 
-    fn matches_scope(pin: &PinnedScript, scope: &RequestScope, phase: &str) -> bool {
+    fn matches_scope(pin: &PinnedScript, scope: &RequestScope, phase: &str, worker_matched_regex: bool) -> bool {
         let cond = &pin.entry.condition;
-        // The first gate deliberately supports exact path/host matching only.
-        // User-supplied regex is deferred to the existing bounded matcher in
-        // the worker integration; never broaden a regex to a host-wide rule.
+        // Regex eligibility is attested only by the authenticated worker
+        // selecting a pinned candidate with the existing bounded NFA.
         pin.entry.kind == phase
-            && cond.regex.is_none()
+            && (cond.regex.is_none() || worker_matched_regex)
             && cond.host == scope.host
             && scope.path.starts_with('/')
             && !scope.path.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#'))
@@ -220,7 +219,7 @@ pub(super) mod request_gate {
         script_id: &str,
         scope: RequestScope,
     ) -> Result<PreparedRequestScript> {
-        prepare_phase(grants, ctx, module_id, script_id, scope, "http-request")
+        prepare_phase(grants, ctx, module_id, script_id, scope, "http-request", false)
     }
 
     fn prepare_phase(
@@ -230,9 +229,10 @@ pub(super) mod request_gate {
         script_id: &str,
         scope: RequestScope,
         phase: &str,
+        worker_matched_regex: bool,
     ) -> Result<PreparedRequestScript> {
         let (pin, digest, grant_serial, source) = checked_pin(grants, ctx, module_id, script_id)?;
-        ensure!(matches_scope(&pin, &scope, phase), "request outside approved script scope");
+        ensure!(matches_scope(&pin, &scope, phase, worker_matched_regex), "request outside approved script scope");
         Ok(PreparedRequestScript {
             module_id: module_id.to_owned(), pin, grant_serial, digest,
             workspace: ctx.workspace.clone(), worker_session: ctx.worker_session.to_owned(),
@@ -260,12 +260,62 @@ pub(super) mod request_gate {
         let store = read_approval_store(ctx.mitm_dir, uid)?;
         for module in view.modules.iter().filter(|m| m.script_authorized) {
             if let Some(entry) = store.modules.get(&module.id) {
-                if let Some(pin) = entry.approved_scripts.iter().find(|pin| matches_scope(pin, &scope, phase)) {
-                    return prepare_phase(grants, ctx, &module.id, &pin.entry.id, scope, phase).map(Some);
+                if let Some(pin) = entry.approved_scripts.iter().find(|pin| matches_scope(pin, &scope, phase, false)) {
+                    return prepare_phase(grants, ctx, &module.id, &pin.entry.id, scope, phase, false).map(Some);
                 }
             }
         }
         Ok(None)
+    }
+
+    // Keep candidate identities, pins and consent serials in native memory.
+    // Only patterns (not source or credentials) are sent for matching.
+    pub(in crate::core::mitm::module_manager) struct Candidate {
+        module_id: String,
+        pin: PinnedScript,
+        digest: String,
+        serial: u64,
+    }
+
+    impl Candidate {
+        pub fn regex(&self) -> Option<&str> { self.pin.entry.condition.regex.as_deref() }
+    }
+
+    pub(in crate::core::mitm::module_manager) fn candidates(
+        grants: &mut ScriptAuthorizations, ctx: &Context<'_>, scope: &RequestScope, phase: &str,
+    ) -> Result<Vec<Candidate>> {
+        grants.select(ctx.workspace);
+        if grants.digests.is_empty() || scope.body_len.is_none() { return Ok(Vec::new()); }
+        let uid = ctx.workspace.uid.as_deref().context("no active script profile")?;
+        let root = ctx.workspace.root.as_deref().context("no active script workspace")?;
+        let mut view = preview_modules_in_dirs(ctx.mitm_dir, Some(uid), Some(root), ctx.active_hosts)?;
+        grants.apply(ctx.workspace, &mut view);
+        let store = read_approval_store(ctx.mitm_dir, uid)?;
+        let mut out = Vec::new();
+        for module in view.modules.iter().filter(|m| m.script_authorized) {
+            let Some(grant) = grants.digests.get(&module.id) else { continue };
+            let Some(entry) = store.modules.get(&module.id) else { continue };
+            ensure!(entry.enabled && entry.approved_sha256 == grant.digest, "script approval changed");
+            for pin in &entry.approved_scripts {
+                if !matches_scope(pin, scope, phase, true) { continue; }
+                ensure!(out.len() < 128, "too many script candidates");
+                out.push(Candidate { module_id: module.id.clone(), pin: pin.clone(),
+                    digest: grant.digest.clone(), serial: grant.serial });
+                // No later rule can win after an unconditional match.
+                if pin.entry.condition.regex.is_none() { return Ok(out); }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(in crate::core::mitm::module_manager) fn prepare_candidate(
+        grants: &mut ScriptAuthorizations, ctx: &Context<'_>, scope: RequestScope, phase: &str,
+        candidate: Candidate,
+    ) -> Result<PreparedRequestScript> {
+        let prepared = prepare_phase(grants, ctx, &candidate.module_id, &candidate.pin.entry.id, scope, phase, true)?;
+        ensure!(prepared.pin == candidate.pin && prepared.digest == candidate.digest
+            && prepared.grant_serial == candidate.serial, "script candidate changed since selection");
+        Ok(prepared)
     }
 
     // Consume the ticket on success AND failure. No output becomes a request
@@ -285,7 +335,7 @@ pub(super) mod request_gate {
         let (pin, digest, serial, source) = checked_pin(grants, ctx, &prepared.module_id, &prepared.pin.entry.id)?;
         ensure!(serial == prepared.grant_serial && digest == prepared.digest
             && pin == prepared.pin && source == prepared.source
-            && matches_scope(&pin, scope, &prepared.pin.entry.kind) && Instant::now() < prepared.deadline,
+            && matches_scope(&pin, scope, &prepared.pin.entry.kind, true) && Instant::now() < prepared.deadline,
             "script consent or source changed during execution");
         if let Some(body) = &output_body {
             ensure!(prepared.requires_body() && scope.body_len.is_some()

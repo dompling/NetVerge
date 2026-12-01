@@ -183,6 +183,8 @@ async function probeScript(dir, port, enabled) {
   const text = Buffer.from('hello 世界');
   const cases = [
     [selected,'/script-body',text,'text/plain; charset=utf-8',enabled],
+    [selected,'/script-body?go=1',text,'text/plain',enabled],
+    [selected,'/script-body?skip=1',text,'text/plain',false],
     [selected,'/script-other',text,'text/plain',false],
     [bypass,'/script-body',text,'text/plain',false],
     [selected,'/script-body',Buffer.from([0xff,0x00,0xfe]),'application/octet-stream',false],
@@ -217,6 +219,7 @@ async function probeResponseScript(dir,port,enabled) {
   const text = Buffer.from('hello 世界');
   const cases = [
     [selected,'/script-response',text,enabled],
+    [selected,'/script-response?skip=1',text,false],
     [selected,'/script-response-other',text,false],
     [bypass,'/script-response',text,false],
     [selected,'/script-response?binary=1',text,false],

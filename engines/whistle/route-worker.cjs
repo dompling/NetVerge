@@ -9,7 +9,7 @@ const { readVerifiedCa } = require('./ca-integrity.cjs');
 const { createRewriteEngine, validHost } = require('./rewrite-rules.cjs');
 const { createResponsePreview } = require('./body-rewrite.cjs');
 const { createScriptBridge } = require('./script-bridge.cjs');
-const { createRequestScripts, createResponseScripts, bodyLength } = require('./request-script.cjs');
+const { createRequestScripts, createResponseScripts, bodyLength, scriptMatchUrl } = require('./request-script.cjs');
 if (process.platform !== 'win32') process.umask(0o077);
 const settings = JSON.parse(process.env.NETVERGE_MITM_WORKER_CONFIG || '{}');
 delete process.env.NETVERGE_MITM_WORKER_CONFIG;
@@ -254,6 +254,7 @@ server.emit = function(event, ...args) {
     const authority = admission.route.authority;
     const startedAt = Date.now();
     const pathname = new URL(req.url, 'https://' + authority).pathname;
+    const matchUrl = scriptMatchUrl(authority,req.url,pathname);
     const id = nextRequestId < 0xfffffffe ? nextRequestId++ : (nextRequestId = 1);
     const entry = { id, method: req.method.slice(0, 32), host: authority.slice(0, -4),
       path: pathname.length > 256 ? pathname.slice(0, 255) + '…' : pathname,
@@ -281,7 +282,7 @@ server.emit = function(event, ...args) {
       entry.requestHeaders = sanitizeHeaders(req.headers);
       const responseScript = scriptBridge ? response => responseScripts(req,res,authority,pathname,
         () => admission.active && admission.route.active && sameAuthority(req,authority),
-        admission.route.socket,response) : null;
+        admission.route.socket,response,matchUrl) : null;
       rewrites.applyBodyRules(req, res, plan.body, entry, responseScript);
       rewrites.applyResponseRules(res, plan.response, entry);
       rewrites.applyPathRules(req, plan.pathTarget, entry, plan.pathRuleId);
@@ -291,7 +292,7 @@ server.emit = function(event, ...args) {
       const live = () => admission.active && admission.route.active && sameAuthority(req,authority);
       // Delay dispatch only on the bounded eligible path. Never create a
       // new request or bypass the existing original-route lease.
-      void requestScripts(req,res,authority,pathname,live,admission.route.socket)
+      void requestScripts(req,res,authority,pathname,live,admission.route.socket,matchUrl)
         .then(() => {
           if (!live() || req.destroyed || res.destroyed) { req.destroy(); return; }
           forward();

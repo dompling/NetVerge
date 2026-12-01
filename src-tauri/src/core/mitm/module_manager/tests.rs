@@ -226,6 +226,16 @@ id: com.example.request
 name: Request
 version: '1'
 scripts:
+  - id: regex-body
+    type: http-request
+    match:
+      host: api.example.test
+      path: /demo
+      method: POST
+      regex: '^https://api\.example\.test/demo\?go=1$'
+    script: scripts/hook.js
+    requires-body: true
+    max-size: 1024
   - id: request
     type: http-request
     match:
@@ -263,6 +273,18 @@ scripts:
         let authorize = |grants: &mut ScriptAuthorizations| grants.authorize(&snap, &review()?, id, &digest);
         assert!(prepare(&mut grants).is_err());
         authorize(&mut grants)?;
+        let candidates = request_gate::candidates(&mut grants, &ctx, &scope, "http-request")?;
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].regex(), Some(r"^https://api\.example\.test/demo\?go=1$"));
+        assert!(candidates[1].regex().is_none());
+        let candidate = candidates.into_iter().next().context("regex candidate")?;
+        let regex_ticket = request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), "http-request", candidate)?;
+        assert_eq!(request_gate::accept(&mut grants, &ctx, regex_ticket, &scope, Some("regex".into()))?, Some("regex".into()));
+        let candidate = request_gate::candidates(&mut grants, &ctx, &scope, "http-request")?
+            .into_iter().next().context("regex candidate")?;
+        grants.revoke(id);
+        authorize(&mut grants)?;
+        assert!(request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), "http-request", candidate).is_err());
         let ticket = request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), "http-request")?
             .context("expected approved matching body script")?;
         assert_eq!(ticket.source, source);

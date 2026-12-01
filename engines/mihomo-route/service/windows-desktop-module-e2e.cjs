@@ -175,9 +175,11 @@ async function verifyModuleApproval({
   const withScript = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   withScript.version = '1.3';
   withScript.scripts = [{ id: 'consent', type: 'http-request',
-    match: { host: selected, path: '/script-body', method: 'POST' }, script: scriptRel,
+    match: { host: selected, path: '/script-body', method: 'POST',
+      regex: '^https://api\\.example\\.test/script-body(?:\\?go=1)?$' }, script: scriptRel,
     'requires-body': true, 'max-size': 1024, timeout: 1 },
-    {id:'response-consent',type:'http-response',match:{host:selected,path:'/script-response',method:'GET'},
+    {id:'response-consent',type:'http-response',match:{host:selected,path:'/script-response',method:'GET',
+      regex:'^https://api\\.example\\.test/script-response(?:\\?[^s].*)?$'},
       script:responseRel,'requires-body':true,'max-size':1024,timeout:1}];
   fs.writeFileSync(manifest + '.tmp', JSON.stringify(withScript));
   fs.renameSync(manifest + '.tmp', manifest);

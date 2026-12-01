@@ -386,6 +386,18 @@ approved rules on unapproved edits, and compiling active module rewrites to
   syntax of tracked engine/fixture CJS before expensive compilation or package
   download. A syntax failure must fail the job, not be ignored. All existing
   encoded-byte, header, original-route and TLS assertions remain required.
+- 8.7f1: native grant-bound candidate selection for script URL regex.
+  Reuse the existing bounded Whistle NFA and native manifest validator.
+  Native filters exact host/path/method, phase, body length and consent,
+  retaining at most 128 pinned candidates in declaration order. Only regex
+  patterns (or null for an unconditional fallback) cross the pipe before
+  selection, not source. Trusted worker matches the captured original URL
+  including raw query, then selects one index on a one-use native ticket.
+  Native rechecks pin, grant serial, workspace and worker generation before
+  releasing source and again before accepting the result. No regex or query
+  is passed into guest metadata. Exact-only first match retains the existing
+  single prepare round trip. Tests cover order, no-match cancel, revoke/regrant,
+  query-specific request/response matching and original-route invariants.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,
