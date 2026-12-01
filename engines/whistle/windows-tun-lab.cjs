@@ -18,6 +18,20 @@ const bypass = 'bypass.example.test';
 const hosts = [selected, bypass];
 const body = 'netverge-windows-tun-origin';
 
+// One deterministic fixture encoder for the origin and exact wire assertions.
+function scriptResponseFixture(rawQuery) {
+  const raw = ['oversize=1','gzip-limit=1'].includes(rawQuery) ? Buffer.alloc(1025,120) :
+    rawQuery === 'gzip-bomb=1' ? Buffer.alloc(262145,120) :
+    rawQuery === 'invalid=1' ? Buffer.from([255,254]) : Buffer.from('hello 世界');
+  let encoding, payload=raw;
+  if (rawQuery === 'gzip-invalid=1') { encoding='gzip'; payload=Buffer.from('corrupt gzip'); }
+  else if (['gzip=1','gzip-limit=1','gzip-bomb=1'].includes(rawQuery)) { encoding='gzip'; payload=zlib.gzipSync(raw); }
+  else if (rawQuery==='deflate=1') { encoding='deflate'; payload=zlib.deflateSync(raw); }
+  else if (rawQuery==='br=1') { encoding='br'; payload=zlib.brotliCompressSync(raw); }
+  else if (rawQuery==='zstd=1') { encoding='zstd'; payload=zlib.zstdCompressSync(raw); }
+  return {raw,payload,encoding};
+}
+
 async function serve(dir) {
   const certs = makeCertificates(hosts);
   fs.writeFileSync(path.join(dir, 'origin-ca.pem'), certs.ca);
@@ -34,12 +48,10 @@ async function serve(dir) {
       return;
     }
     if (pathname === '/script-response' || pathname === '/script-response-other') {
-      const raw = rawQuery === 'oversize=1' ? Buffer.alloc(1025,120) :
-        rawQuery === 'invalid=1' ? Buffer.from([255,254]) : Buffer.from('hello 世界');
-      const payload = rawQuery === 'gzip=1' ? zlib.gzipSync(raw) : raw;
+      const {payload,encoding} = scriptResponseFixture(rawQuery);
       const headers = {'Content-Type':rawQuery==='binary=1'?'application/octet-stream':'text/plain; charset=utf-8',
         'Content-Length':String(payload.length),'ETag':'"original-script-response"'};
-      if (rawQuery==='gzip=1') headers['Content-Encoding']='gzip';
+      if (encoding) headers['Content-Encoding']=encoding;
       res.writeHead(200,headers);
       res.end(payload);
       return;
@@ -210,7 +222,13 @@ async function probeResponseScript(dir,port,enabled) {
     [selected,'/script-response?binary=1',text,false],
     [selected,'/script-response?invalid=1',Buffer.from([255,254]),false],
     [selected,'/script-response?oversize=1',Buffer.alloc(1025,120),false],
-    [selected,'/script-response?gzip=1',text,false],
+    [selected,'/script-response?gzip=1',text,enabled],
+    [selected,'/script-response?deflate=1',text,enabled],
+    [selected,'/script-response?br=1',text,enabled],
+    [selected,'/script-response?zstd=1',text,enabled],
+    [selected,'/script-response?gzip-limit=1',Buffer.alloc(1025,120),false],
+    [selected,'/script-response?gzip-bomb=1',Buffer.alloc(262145,120),false],
+    [selected,'/script-response?gzip-invalid=1',text,false],
   ];
   for (const [host,target,body,change] of cases) {
     const ip = await fakeAddress(port,host);
@@ -219,11 +237,138 @@ async function probeResponseScript(dir,port,enabled) {
     const response = await dialTun(ip,host,443,host===selected?workerCA:originCA,20000,target);
     assert.match(response.response,/^HTTP\/1\.[01] 200 /);
     const observed = decodeHttpResponse(response.raw);
-    const expected = change?Buffer.concat([body,Buffer.from('!')]):body;
-    const gzip = target.endsWith('gzip=1');
-    assert.deepEqual(gzip?zlib.gunzipSync(observed.body):observed.body,expected,'client response script body');
+    const {payload,encoding} = scriptResponseFixture(target.split('?')[1] || '');
+    const expected = change?Buffer.concat([body,Buffer.from('!')]):payload;
+    assert.deepEqual(observed.body,expected,'client response script wire bytes: '+target);
     assert.equal(/^etag:/im.test(observed.head),!change,'ETag retained only on unchanged response');
-    if (gzip) assert.match(observed.head,/^content-encoding:\s*gzip/im);
+    const actualEncoding = observed.head.match(/^content-encoding:\s*([^\r\n]+)/im)?.[1].trim();
+    assert.equal(actualEncoding,change?undefined:encoding,'Content-Encoding: '+target);
+    assert.match(observed.head,new RegExp('^content-length:\\s*'+expected.length+'\\s*
+    assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
+    assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'GET '+authority+target+'\n'),'one origin GET');
+    if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
+    else assert.equal(response.fingerprint,originLeaf.fingerprint256);
+  }
+  console.log('PASS: response script '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit, TLS, scope and framing');
+}
+
+async function probe(dir, port, mode, rewrite) {
+  if (rewrite === 'response-script-on' || rewrite === 'response-script-off') return probeResponseScript(dir,port,rewrite==='response-script-on');
+  if (rewrite === 'script-on' || rewrite === 'script-off') return probeScript(dir,port,rewrite==='script-on');
+  const log = path.join(dir, 'exit-observations');
+  const originLog = path.join(dir, 'origin-requests');
+  const originCA = fs.readFileSync(path.join(dir, 'origin-ca.pem'));
+  const originLeaf = new X509Certificate(fs.readFileSync(path.join(dir, 'origin-leaf.pem')));
+  const wholeBody = rewrite === 'body-whole';
+  const bodyRewrite = wholeBody || rewrite === 'body-on' || rewrite === 'body-off';
+  const mapLocal = ['map-local-v1', 'map-local-v2', 'mock-local-override'].includes(rewrite);
+  const cases = bodyRewrite
+    ? [[selected, '/demo'], [selected, '/demo/other'], [selected, '/demo?oversize=1'], [selected, '/demo?binary=1'], [bypass, '/demo']]
+    : rewrite ? [[selected, '/demo'], [selected, '/demo/other'], [bypass, '/demo']]
+    : hosts.map(host => [host, '/netverge-proof']);
+  if (wholeBody) cases.push([selected, '/demo?variant=1']);
+  for (const [host, requestPath] of cases) {
+    const ip = await fakeAddress(port, host);
+    const before = fs.readFileSync(log, 'utf8');
+    const beforeOrigin = fs.readFileSync(originLog, 'utf8');
+    if (mode === 'pending') {
+      await assert.rejects(dialTun(ip, host, 443, originCA, 2200),
+        /TUN\/TLS timeout|ECONNRESET|socket disconnected before secure TLS connection|TUN closed without response/);
+      assert.equal(fs.readFileSync(log, 'utf8'), before, 'a fenced connection reached the original exit');
+      continue;
+    }
+    const intercepted = mode === 'enabled' && host === selected;
+    const ca = intercepted
+      ? new X509Certificate(fs.readFileSync(path.join(dir, 'whistle.der'))).toString()
+      : originCA;
+    const activeDemo = intercepted && requestPath === '/demo';
+    const removeHeaders = rewrite === 'module-remove';
+    const requestRewrite = removeHeaders || rewrite === 'request-on' || rewrite === 'request-off';
+    const pathRewrite = rewrite === 'path-on' || rewrite === 'path-off';
+    const queryProbe = removeHeaders || rewrite === 'module-pending';
+    const keptQuery = '?id=7&id=8&raw=a%2Fb+%2f&Debug=keep';
+    const query = queryProbe ? keptQuery + '&debug=1&%64ebug=2&debug' :
+      pathRewrite ? '?id=7&id=8&raw=a%2Fb' : '';
+    const extraHeaders = bodyRewrite && (!requestPath.includes('?') || requestPath === '/demo?variant=1') ? 'X-NetVerge-Body-Probe: gzip\r\n' : '';
+    const result = await dialTun(ip, host, 443, ca, 15000, requestPath + query, requestRewrite, extraHeaders);
+    const expectedCode = mapLocal && activeDemo && rewrite !== 'mock-local-override' ? '201' : '200';
+    assert.match(result.response, new RegExp('^HTTP/1\\.[01] ' + expectedCode + ' '));
+    if (bodyRewrite) {
+      const decoded = decodeHttpResponse(result.raw);
+      if (requestPath === '/demo?oversize=1') {
+        assert.equal(decoded.body.length, body.length + 1 + 360000, 'oversized stream truncated');
+        assert.equal(decoded.body.subarray(0, body.length + 1).toString('utf8'), body + ':', 'oversized stream must bypass body rewrite');
+      } else if (requestPath === '/demo?binary=1') {
+        assert.equal(decoded.body.toString('utf8'), body, 'binary MIME must bypass body rewrite');
+      } else if ((wholeBody || rewrite === 'body-on') && activeDemo) {
+        assert.ok(!/^content-encoding:/im.test(decoded.head), 'rewritten body must clear Content-Encoding');
+        assert.ok(!/^etag:/im.test(decoded.head), 'rewritten body must clear stale ETag');
+        assert.ok(decoded.body.length > 0, 'rewritten body was empty: ' + JSON.stringify(decoded.head));
+        assert.deepEqual(JSON.parse(decoded.body.toString('utf8')), { marker: 'netverge-body-rewritten', path: '/demo' });
+      } else {
+        assert.match(decoded.head, /^content-encoding:\s*gzip\s*$/im, 'untouched gzip response must retain encoding');
+        const pathname = requestPath.split('?')[0];
+        const expectedText = JSON.stringify({ marker: body, path: pathname });
+        assert.equal(zlib.gunzipSync(decoded.body).toString('utf8'),
+          requestPath === '/demo?variant=1' ? expectedText + '\n' : expectedText);
+        assert.match(decoded.head, /^etag:\s*"origin-etag"\s*$/im);
+      }
+    } else if (mapLocal && activeDemo) {
+      const decoded = decodeHttpResponse(result.raw);
+      assert.match(decoded.head, /^content-type:\s*application\/json;\s*charset=utf-8\s*$/im);
+      const expectedMarker = rewrite === 'map-local-v1' ? 'netverge-map-local-v1' :
+        rewrite === 'map-local-v2' ? 'netverge-map-local-v2' : 'netverge-inline-mock';
+      assert.deepEqual(JSON.parse(decoded.body.toString('utf8')), { marker: expectedMarker, path: '/demo' });
+      assert.equal(fs.readFileSync(originLog, 'utf8'), beforeOrigin, 'local response must not send an application request upstream');
+    } else {
+      assert.ok(result.response.includes(body), 'missing controlled origin response');
+      if (mapLocal) {
+        // Both Host spellings are valid for HTTPS on port 443. Keep the full
+        // append-only assertion: exactly one HTTP request, expected host/path,
+        // no extra requests, and no unexpected port.
+        const observed = fs.readFileSync(originLog, 'utf8');
+        assert.ok([host, host + ':443'].some(authority =>
+          observed === beforeOrigin + 'GET ' + authority + requestPath + '\n'),
+        'non-matching request must reach the expected origin exactly once: ' + host + requestPath);
+      }
+    }
+    if (rewrite && !bodyRewrite) {
+      const expected = activeDemo && (rewrite === 'on' || rewrite === 'multi-both' || rewrite === 'module-pending' || rewrite === 'mock-local-override') ? '1' :
+        activeDemo && (rewrite === 'map-local-v1' || rewrite === 'map-local-v2') ? 'map-local' :
+        activeDemo && rewrite === 'multi-override' ? 'override' : 'origin';
+      const rawHeaders = result.response.split('\r\n\r\n')[0].split('\r\n');
+      const fields = rawHeaders.filter(line => /^x-netverge-test:/i.test(line));
+      assert.deepEqual(fields.map(line => line.slice(line.indexOf(':') + 1).trim()), activeDemo && removeHeaders ? [] : [expected], host + requestPath);
+      const extras = rawHeaders.filter(line => /^x-netverge-extra:/i.test(line)).map(line => line.slice(line.indexOf(':') + 1).trim());
+      assert.deepEqual(extras, activeDemo && rewrite === 'multi-both' ? ['second'] : [], 'extra response header: ' + host + requestPath);
+    }
+    if (pathRewrite || queryProbe) {
+      const expected = rewrite === 'path-on' && intercepted && requestPath === '/demo' ? '/changed' : requestPath;
+      const observed = result.response.split('\r\n\r\n')[0].match(/^x-observed-path: ([^\r\n]+)/im);
+      assert.equal(observed?.[1], expected + (activeDemo && removeHeaders ? keptQuery : query), 'target at origin');
+    }
+    if (requestRewrite) {
+      const expected = activeDemo && removeHeaders ? 'missing' : activeDemo && rewrite === 'request-on' ? 'rewritten' : 'client, duplicate';
+      const fields = result.response.split('\r\n\r\n')[0].split('\r\n').filter(line => /^x-netverge-observed-request:/i.test(line));
+      assert.deepEqual(fields.map(line => line.slice(line.indexOf(':') + 1).trim()), [expected], 'upstream request header: ' + host + requestPath);
+    }
+    if (intercepted) assert.notEqual(result.fingerprint, originLeaf.fingerprint256);
+    else assert.equal(result.fingerprint, originLeaf.fingerprint256);
+    assert.equal(fs.readFileSync(log, 'utf8'), before + host + ':443\n', 'flow must use the original HTTP exit once');
+  }
+  console.log('PASS: Windows TUN ' + mode + ' traffic and original exit verified');
+}
+
+async function main() {
+  const [action, dir, port, mode, rewrite] = process.argv.slice(2);
+  if (action === 'serve') await serve(dir);
+  else if (action === 'probe' && ['pending', 'enabled', 'disabled'].includes(mode)) await probe(dir, port, mode, rewrite);
+  else throw new Error('expected serve or probe with a valid TUN phase');
+}
+
+if (require.main === module) main().catch(err => { console.error(err.message); process.exitCode = 1; });
+module.exports = { fakeAddress };
+,'im'));
     assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
     assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'GET '+authority+target+'\n'),'one origin GET');
     if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);

@@ -367,6 +367,19 @@ approved rules on unapproved edits, and compiling active module rewrites to
   Existing synchronous body rewrite path is retained. Test live Windows
   response mutation, consent, expiry, binary/gzip/oversize, original exit,
   Content-Length and ETag, with no response header/status writes.
+- 8.7e2: reuse the existing bounded response decoder for single-layer gzip
+  (including x-gzip), zlib/raw deflate, Brotli and Zstd when available in
+  the bundled Node runtime. Enforce the 256 KiB wire and decoded limits,
+  then the approved module's decoded max-size. Only the decoded UTF-8
+  text and normalized length enter the guest; unchanged, denied, failed,
+  invalid or unsupported responses retain their original encoded bytes
+  and headers (unless an existing literal rule independently modifies
+  them). Successful changes use the existing identity output path and
+  clear stale encoding/length/ETag. Skip scripts for clients explicitly
+  refusing identity. Fixed-length 2xx scope, MIME and signature/stream
+  exclusions remain unchanged. Unit tests and packaged Windows TLS
+  probes verify each supported encoding, original-wire fallback,
+  malformed data and decompression limits.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

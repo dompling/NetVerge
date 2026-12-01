@@ -216,7 +216,8 @@ export function ModuleListCard() {
                 Review the exact local source before consenting. Scripts may read matched HTTP metadata and,
                 when requested, body content. This build executes the first authorized matching request-body
                 script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests, and the first
-                matching script for fixed-length uncompressed UTF-8 JSON or plain-text 2xx responses.
+                matching script for fixed-length UTF-8 JSON or plain-text 2xx responses (identity, gzip, deflate,
+                Brotli or Zstd where supported). A modified compressed response is sent uncompressed.
                 Regex, URL/header changes and streaming bodies are not supported yet.
                 Consent expires on profile switch or app restart.
               </Alert>

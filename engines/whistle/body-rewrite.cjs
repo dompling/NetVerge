@@ -46,6 +46,28 @@ function supportedEncoding(encoding) {
   return null;
 }
 
+// Mutation uses the existing identity output path. Do not introduce an
+// unencoded response to a client that explicitly forbids identity.
+function permitsIdentity(req) {
+  const value = req.headers?.['accept-encoding'];
+  if (value == null) return true;
+  const entries = String(value).split(',').map(item => item.trim().split(';'));
+  let identity, wildcard;
+  for (const [name, ...params] of entries) {
+    const token = name.trim().toLowerCase();
+    if (token !== 'identity' && token !== '*') continue;
+    let quality = 1;
+    if (params.length) {
+      const match = params.length === 1 && /^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/i.exec(params[0]);
+      if (!match) return false;
+      quality = Number(match[1]);
+    }
+    if (token === 'identity') identity = Math.min(identity ?? 1, quality);
+    else wildcard = Math.min(wildcard ?? 1, quality);
+  }
+  return (identity ?? wildcard ?? 1) > 0;
+}
+
 function decompressBody(buffer, encoding) {
   if (!buffer.length || encoding === 'identity') return buffer;
   const opts = { maxOutputLength: MAX_BODY_BYTES + 1 };
@@ -156,11 +178,11 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     const clRaw = getHeader(this, explicit, 'content-length').trim();
     const cl = clRaw ? Number(clRaw) : NaN;
     const parsedCharset = parseCharset(ct);
-    // Only fixed-length, unsigned identity UTF-8 JSON/plain text 2xx
-    // responses qualify for scripts. Existing rewrite rules keep their own
-    // broader eligibility and synchronous streaming behavior.
+    // Fixed-length unsigned UTF-8 JSON/plain text 2xx, using the same
+    // bounded single-encoding decoder as the existing literal rewrites.
+    // Stacked/unknown encodings and identity-forbidden clients bypass scripts.
     scriptEligible = Boolean(script) && code >= 200 && code <= 299 &&
-      ![204,205,206].includes(code) && ce === 'identity' &&
+      ![204,205,206].includes(code) && Boolean(ce) && permitsIdentity(req) &&
       /^(?:application\/(?:json|[a-z0-9.+-]+\+json)|text\/plain)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(ct) &&
       /^[1-9]\d{0,5}$/.test(clRaw) && cl <= MAX_BODY_BYTES &&
       !['transfer-encoding','trailer','content-range','content-md5','digest','content-digest','repr-digest','signature','signature-input']
@@ -229,11 +251,12 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     buffering = false;
     clearTimeout(bufferTimer);
     const rawBody = Buffer.concat(chunks.splice(0), total);
-    let originalText;
+    let originalText, decodedBody;
     try {
       const decompressed = decompressBody(rawBody, encoding);
       if (decompressed.length > MAX_BODY_BYTES) throw new Error('Body exceeds decoded limit');
       originalText = decodeText(decompressed, charset);
+      decodedBody = decompressed;
     } catch {
       flushHead(savedExplicit);
       return finishEnd(rawBody, cb);
@@ -280,7 +303,7 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     return finishEnd(out, cb);
     };
     if (scriptEligible && rawBody.length === Number(getHeader(this, savedExplicit, 'content-length')) &&
-        Buffer.from(originalText, 'utf8').equals(rawBody)) {
+        Buffer.from(originalText, 'utf8').equals(decodedBody)) {
       ending = true;
       // The same bounded buffer powers both scripts and existing rewrites.
       // Apply the script first, then existing module/local literal rules.
