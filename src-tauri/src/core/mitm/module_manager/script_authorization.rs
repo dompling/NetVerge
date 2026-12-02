@@ -286,7 +286,7 @@ pub(super) mod request_gate {
         grants: &mut ScriptAuthorizations, ctx: &Context<'_>, scope: &RequestScope, phase: &str,
     ) -> Result<Vec<Candidate>> {
         grants.select(ctx.workspace);
-        if grants.digests.is_empty() || scope.body_len.is_none() { return Ok(Vec::new()); }
+        if grants.digests.is_empty() { return Ok(Vec::new()); }
         let uid = ctx.workspace.uid.as_deref().context("no active script profile")?;
         let root = ctx.workspace.root.as_deref().context("no active script workspace")?;
         let mut view = preview_modules_in_dirs(ctx.mitm_dir, Some(uid), Some(root), ctx.active_hosts)?;

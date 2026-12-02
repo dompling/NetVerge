@@ -215,7 +215,8 @@ export function ModuleListCard() {
               <Alert severity="warning">
                 Review the exact local source before consenting. Scripts may read matched HTTP metadata and,
                 when requested, body content. This build executes the first authorized matching request-body
-                script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests, and the first
+                script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests; metadata-only scripts
+                for body-less GET, HEAD, OPTIONS or DELETE requests; and the first
                 matching script for fixed-length UTF-8 JSON or plain-text 2xx responses (identity, gzip, deflate,
                 Brotli or Zstd where supported). A modified compressed response is sent uncompressed.
                 URL regex uses the bounded rewrite matcher on the original URL. Script metadata includes $script,

@@ -113,3 +113,66 @@ test('request header-only patch preserves body; protected or nominated headers r
     assert.equal(value.custom,'old');
   }
 });
+
+test('body-less GET HEAD OPTIONS DELETE header scripts never read or create body',async t=>{
+  const calls=[];
+  let mode='ok';
+  const bridge={async call(message){
+    calls.push(message);
+    if(message.op==='prepare_matched'){
+      assert.equal(message.scope.bodyLen,null);
+      return mode==='denied'?null:{ticket:1,source:'$done()',scriptName:'example:metadata',
+        requiresBody:mode==='wrong-scope',maxBodyBytes:1024,timeoutMs:1000};
+    }
+    if(message.op==='accept'){
+      if(mode==='revoked')throw Error('revoked');
+      return {body:message.body,headers:message.headers};
+    }
+    return {};
+  }};
+  const apply=createRequestScripts({bridge,strip:(req,name)=>{
+    delete req.headers[name];
+    for(let i=req.rawHeaders.length-2;i>=0;i-=2)if(req.rawHeaders[i].toLowerCase()===name)req.rawHeaders.splice(i,2);
+  },run:async input=>{
+    assert.equal(Object.hasOwn(input.request,'body'),false);
+    assert.deepEqual(input.request.headers,{});
+    assert.equal(input.request.url,'https://api.example.test/demo');
+    if(mode==='timeout')return {ok:false,error:'timeout'};
+    return {ok:true,result:{headers:{'X-Custom-Demo':'new'},...(mode==='body'?{body:'bad'}:{})}};
+  }});
+  const server=http.createServer(async(req,res)=>{
+    const read=req.read;
+    req.read=()=>{throw Error('metadata path read body');};
+    await apply(req,res,'api.example.test:443','/demo',()=>true);
+    req.read=read;
+    const chunks=[];
+    for await(const chunk of req)chunks.push(chunk);
+    res.writeHead(200,{'Content-Length':0,'X-Observed':req.headers['x-custom-demo']||'missing',
+      'X-Body-Length':String(Buffer.concat(chunks).length)});
+    res.end();
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+  const call=(method,headers={},body)=>new Promise((resolve,reject)=>{
+    const req=http.request({host:'127.0.0.1',port:server.address().port,path:'/demo?secret=x',method,
+      headers:{'X-Custom-Demo':'old',Authorization:'hidden',...headers}},res=>{
+      res.resume();res.on('end',()=>resolve(res.headers));
+    });
+    req.on('error',reject);req.end(body);
+  });
+  for(const method of ['GET','HEAD','OPTIONS','DELETE']){
+    calls.length=0;
+    const h=await call(method);
+    assert.equal(h['x-observed'],'new',method);
+    assert.equal(h['x-body-length'],'0');
+    assert.deepEqual(calls.map(m=>m.op),['prepare_matched','accept']);
+  }
+  for(mode of ['denied','revoked','timeout','wrong-scope','body']){
+    calls.length=0;
+    const h=await call('GET');
+    assert.equal(h['x-observed'],'old',mode);
+    if(mode==='body'||mode==='wrong-scope')assert.ok(!calls.some(m=>m.op==='accept'));
+  }
+  mode='ok';calls.length=0;
+  const h=await call('DELETE',{'Content-Length':'3'},'abc');
+  assert.equal(h['x-observed'],'old');assert.equal(h['x-body-length'],'3');assert.equal(calls.length,0);
+});

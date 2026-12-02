@@ -324,6 +324,19 @@ scripts:
         }
         let ticket = prepare(&mut grants)?;
         assert!(request_gate::accept(&mut grants, &ctx, ticket, &scope, Some("x".repeat(1025))).is_err());
+        // A body-less candidate is distinct from a body-authorized ticket.
+        let get = RequestScope { method: "GET".into(), body_len: None, ..scope.clone() };
+        let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-request")?
+            .into_iter().next().context("expected metadata candidate")?;
+        assert!(candidate.regex().is_none());
+        let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-request", candidate)?;
+        assert!(!ticket.requires_body());
+        assert_eq!(ticket.script_name(), "com.example.request:metadata");
+        assert_eq!(request_gate::accept(&mut grants, &ctx, ticket, &get, None)?, None);
+        let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-request")?
+            .into_iter().next().context("expected metadata candidate")?;
+        let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-request", candidate)?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &get, Some("forbidden".into())).is_err());
         let metadata = RequestScope { body_len: None, ..scope.clone() };
         let ticket = request_gate::prepare(&mut grants, &ctx, id, "metadata", metadata.clone())?;
         assert!(request_gate::accept(&mut grants, &ctx, ticket, &metadata, Some("forbidden".into())).is_err());

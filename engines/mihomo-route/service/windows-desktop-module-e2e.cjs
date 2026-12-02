@@ -173,6 +173,9 @@ async function verifyModuleApproval({
     'if (!/^[a-f0-9-]{36}$/.test($request.id) || !/^[a-f0-9-]{36}$/.test($script.sessionID) || $script.startTime <= 0) throw 2;',
     '$done({body: $request.body === "pair-check" ? $request.id + ":" + $script.sessionID : $request.body + "!",headers:{"X-Custom-Script":"request"}});',
   ].join('\n'));
+  const metadataRel='scripts/metadata-consent.js';
+  const metadataFile=path.join(profileRoot,...metadataRel.split('/'));
+  fs.writeFileSync(metadataFile,'if ("body" in $request || Object.keys($request.headers).length) throw 1; $done({headers:{"X-Custom-Script":"metadata"}});\n');
   const responseRel = 'scripts/response-consent.js';
   const responseFile = path.join(profileRoot,...responseRel.split('/'));
   fs.writeFileSync(responseFile,[
@@ -195,7 +198,9 @@ async function verifyModuleApproval({
       script:responseRel,'requires-body':true,'max-size':1024,timeout:1},
     {id:'pair-response',type:'http-response',match:{host:selected,path:'/script-body',method:'POST',
       regex:'^https://api\\.example\\.test/script-body\\?pair=1$'},
-      script:responseRel,'requires-body':true,'max-size':1024,timeout:1}];
+      script:responseRel,'requires-body':true,'max-size':1024,timeout:1},
+    {id:'metadata-consent',type:'http-request',match:{host:selected,path:'/script-header',
+      regex:'^https://api\\.example\\.test/script-header$'},script:metadataRel,'requires-body':false,timeout:1}];
   fs.writeFileSync(manifest + '.tmp', JSON.stringify(withScript));
   fs.renameSync(manifest + '.tmp', manifest);
   await until('refresh module script fixture', () => automation(app, 'RefreshMitm') === 'OK');
@@ -222,6 +227,7 @@ async function verifyModuleApproval({
   await until('revision test consent granted', () => automation(app, 'ScriptGranted') === 'OK');
   fs.writeFileSync(scriptFile, 'while(true){}\n');
   fs.writeFileSync(responseFile, 'while(true){}\n');
+  fs.writeFileSync(metadataFile, 'while(true){}\n');
   probe('script-off');
   probe('response-script-off');
   await until('refresh edited script', () => automation(app, 'RefreshMitm') === 'OK');

@@ -30,6 +30,21 @@ function bodyLength(req) {
   return length;
 }
 
+// Only requests with unambiguous empty framing enter the metadata-only
+// lane. Never consume a stream or infer an empty body from its MIME.
+function metadataOnly(req) {
+  if (!['GET','HEAD','OPTIONS','DELETE'].includes(req.method)) return false;
+  const h=req.headers;
+  if (['transfer-encoding','trailer','expect','upgrade','content-md5','digest','content-digest',
+    'repr-digest','signature','signature-input','x-amz-content-sha256'].some(name=>h[name]!==undefined)) return false;
+  if (!Array.isArray(req.rawHeaders)) return false;
+  const count=req.rawHeaders.filter((v,i)=>i%2===0 && v.toLowerCase()==='content-length').length;
+  return (h['content-length']===undefined && count===0 || h['content-length']==='0' && count===1)
+    && req.readableLength===0;
+}
+
+function requestScriptEligible(req) { return Boolean(bodyLength(req) || metadataOnly(req)); }
+
 // Read exactly the known length, immediately put it back in the SAME
 // IncomingMessage before any async work. read(n) raises the high-water mark
 // for bounded bodies. No data/end listener, no replacement request object.
@@ -149,7 +164,8 @@ async function acceptResult(bridge,ticket,result) {
 function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) {
   return async function apply(req, res, authority, pathname, isLive, routeSocket, matchUrl = scriptMatchUrl(authority,req.url,pathname)) {
     const length = bodyLength(req);
-    if (!bridge || execution.busy || !length || !isLive()) return false;
+    const metadata = !length && metadataOnly(req);
+    if (!bridge || execution.busy || (!length && !metadata) || !isLive()) return false;
     execution.busy = true;
     let ticket;
     const controller = new AbortController();
@@ -161,29 +177,31 @@ function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) 
     routeSocket?.once('close', abort);
     const live = () => !signal.aborted && !req.destroyed && !res.destroyed && isLive();
     try {
-      const original = await peekBody(req,length,signal);
-      if (!original || !live()) return false;
-      const body = original.toString('utf8');
-      if (!Buffer.from(body,'utf8').equals(original)) return false;
+      const original = metadata ? null : await peekBody(req,length,signal);
+      if ((!metadata && !original) || !live()) return false;
+      const body = original?.toString('utf8');
+      if (original && !Buffer.from(body,'utf8').equals(original)) return false;
       const prepared = await prepareForUrl(bridge,{op:'prepare_matched',scope:{
-        host:authority.slice(0,-4),path:pathname,method:req.method,bodyLen:original.length,
+        host:authority.slice(0,-4),path:pathname,method:req.method,bodyLen:original?.length ?? null,
       }},matchUrl,live);
       if (prepared == null) return false;
       ticket = prepared.ticket;
-      if (!live() || !Number.isInteger(ticket) || !prepared.requiresBody ||
-          original.length > prepared.maxBodyBytes || typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return false;
+      if (!live() || !Number.isInteger(ticket) || prepared.requiresBody !== !metadata ||
+          (original && original.length > prepared.maxBodyBytes) || typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return false;
       // No cookies, credentials, internal route headers or query strings
       // enter the live script API. Only bounded custom output header patches
       // are permitted; arbitrary header reads and URL writes remain unavailable.
       const request = {id:scriptRequestId(req),url:'https://' + authority.slice(0,-4) + pathname, method:req.method,
-        headers:{'Content-Type':req.headers['content-type'],'Content-Length':String(length)},body};
+        headers:metadata ? {} : {'Content-Type':req.headers['content-type'],'Content-Length':String(length)},
+        ...(metadata ? {} : {body})};
       const result = await run({source:prepared.source,scriptName:prepared.scriptName,phase:'http-request',request,
         timeoutMs:prepared.timeoutMs,...(prepared.argument == null ? {} : {argument:prepared.argument})},{signal});
       const checked = checkedResult(result,prepared.maxBodyBytes,req.headers.connection);
-      if (!live() || !checked) return false;
+      if (!live() || !checked || (metadata && checked.body !== null)) return false;
       const accepted = await acceptResult(bridge,ticket,checked);
       ticket = undefined;
-      if (!live() || !accepted || req.readableEnded || req.readableLength !== original.length) return false;
+      if (!live() || !accepted || (metadata ? !metadataOnly(req) :
+          (req.readableEnded || req.readableLength !== original.length))) return false;
       try {
         if (checked.bytes && !replaceBufferedBody(req,original,checked.bytes,strip)) return false;
         for (const [name,value] of checked.headers) {
@@ -250,4 +268,4 @@ function createResponseScripts({bridge,run,execution}) {
     }
   };
 }
-module.exports = { createRequestScripts, createResponseScripts, bodyLength, scriptMatchUrl, prepareForUrl };
+module.exports = { createRequestScripts, createResponseScripts, bodyLength, requestScriptEligible, scriptMatchUrl, prepareForUrl };

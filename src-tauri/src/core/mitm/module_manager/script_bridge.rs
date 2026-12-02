@@ -128,7 +128,11 @@ impl Bridge {
                 ensure!(self.pending.is_none() && self.selection.is_none(), "script bridge busy");
                 let (scope, phase) = match message {
                     Message::PrepareMatched { scope } => {
-                        ensure!(matches!(scope.method.as_str(), "POST" | "PUT" | "PATCH"), "unsupported request method");
+                        ensure!(if scope.body_len.is_some() {
+                            matches!(scope.method.as_str(), "POST" | "PUT" | "PATCH")
+                        } else {
+                            matches!(scope.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "DELETE")
+                        }, "unsupported request method");
                         (scope, "http-request")
                     }
                     Message::PrepareResponse { scope, status } => {
@@ -140,7 +144,8 @@ impl Bridge {
                     _ => anyhow::bail!("invalid prepare message"),
                 };
                 ensure!(scope.host.len() <= 253 && scope.path.len() <= 4096
-                    && scope.body_len.is_some_and(|len| (1..=262_144).contains(&len)),
+                    && scope.body_len.is_none_or(|len| (1..=262_144).contains(&len))
+                    && (phase == "http-request" || scope.body_len.is_some()),
                     "unsupported body scope");
                 let candidates = request_gate::candidates(&mut grants, &ctx, &scope, phase)?;
                 if candidates.is_empty() {
@@ -240,6 +245,7 @@ mod tests {
         for message in [
             json!({"op":"ping"}),
             json!({"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"POST","bodyLen":3}}),
+            json!({"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":null}}),
             json!({"op":"prepare_response","status":200,"scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":3}}),
             json!({"op":"accept","ticket":1,"body":"new"}),
             json!({"op":"accept","ticket":1,"body":null}),

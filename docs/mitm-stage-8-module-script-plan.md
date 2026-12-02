@@ -427,6 +427,18 @@ approved rules on unapproved edits, and compiling active module rewrites to
   patch-only, combined outputs and denial; real Windows probes verify
   request header at origin and response header at client, including
   unchanged fallback and compressed response cases.
+- 8.7f2c1: metadata-only request scripts on GET/HEAD/OPTIONS/DELETE
+  with absent or single zero Content-Length and no transfer encoding,
+  signature, trailer, expectation or upgrade. No body peek or consumption.
+  Native candidates select requires-body=false with bodyLen=null; runner
+  receives no body field or original headers, and native/worker/runner
+  reject any body output. Reuse the existing custom header patch, original
+  URL regex, session grant and commit boundary; first match remains per
+  eligible lane. Signed, nonempty or ambiguous requests bypass this lane.
+  Tests cover all four methods, no body read, wrong scope, illegal body
+  output, denial, timeout, revocation, query mismatch, bypass and one
+  original TLS exit. Response metadata-only execution (including HEAD,
+  204 and streaming) remains separate work.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

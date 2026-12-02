@@ -9,7 +9,7 @@ const { readVerifiedCa } = require('./ca-integrity.cjs');
 const { createRewriteEngine, validHost } = require('./rewrite-rules.cjs');
 const { createResponsePreview } = require('./body-rewrite.cjs');
 const { createScriptBridge } = require('./script-bridge.cjs');
-const { createRequestScripts, createResponseScripts, bodyLength, scriptMatchUrl } = require('./request-script.cjs');
+const { createRequestScripts, createResponseScripts, requestScriptEligible, scriptMatchUrl } = require('./request-script.cjs');
 if (process.platform !== 'win32') process.umask(0o077);
 const settings = JSON.parse(process.env.NETVERGE_MITM_WORKER_CONFIG || '{}');
 delete process.env.NETVERGE_MITM_WORKER_CONFIG;
@@ -288,7 +288,7 @@ server.emit = function(event, ...args) {
       rewrites.applyPathRules(req, plan.pathTarget, entry, plan.pathRuleId);
       return emit.call(this, event, ...args);
     };
-    if (scriptBridge && bodyLength(req)) {
+    if (scriptBridge && requestScriptEligible(req)) {
       const live = () => admission.active && admission.route.active && sameAuthority(req,authority);
       // Delay dispatch only on the bounded eligible path. Never create a
       // new request or bypass the existing original-route lease.

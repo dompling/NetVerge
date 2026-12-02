@@ -127,3 +127,10 @@ test('custom header patches are bounded data, support header-only and reject uns
   assert.deepEqual(await runScript(fixture('$done({body:"new",headers:{"X-Custom-Demo":"ok"}})')),
     {ok:true,result:{body:"new",headers:{"X-Custom-Demo":"ok"}}});
 });
+
+test('body-less invocation accepts custom headers but cannot create a body',async()=>{
+  const request={method:'GET',url:'https://api.example.test/demo',headers:{}};
+  const input={phase:'http-request',timeoutMs:1000,request,source:'if ("body" in $request) throw 1; $done({headers:{"X-Custom-Demo":"new"}})'};
+  assert.deepEqual(await runScript(input),{ok:true,result:{headers:{"X-Custom-Demo":"new"}}});
+  assert.equal((await runScript({...input,source:'$done({headers:{"X-Custom-Demo":"new"},body:"forbidden"})'})).error,'invalid-completion');
+});
