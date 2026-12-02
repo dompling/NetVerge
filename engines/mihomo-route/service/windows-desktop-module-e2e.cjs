@@ -7,8 +7,21 @@ const { execFileSync } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { fakeAddress } = require('../../whistle/windows-tun-lab.cjs');
 
+// JSON is accepted as YAML, but compact fixtures can exceed the native
+// 2048-byte per-line limit as the manifest grows. Keep the production
+// limits intact and fail immediately with a clear fixture error.
+function writeFixtureManifest(file, manifest) {
+  const text = JSON.stringify(manifest, null, 2) + '\n';
+  assert.ok(Buffer.byteLength(text) <= 65536,'fixture manifest exceeds 64 KiB');
+  for (const line of text.split('\n')) {
+    assert.ok(Buffer.byteLength(line) <= 2048,'fixture manifest line exceeds 2048 bytes');
+  }
+  fs.writeFileSync(file + '.tmp', text);
+  fs.renameSync(file + '.tmp', file);
+}
+
 function writeModuleManifest(file, selected, version, changes) {
-  fs.writeFileSync(file + '.tmp', JSON.stringify({
+  writeFixtureManifest(file, {
     kind: 'netverge-module',
     schema: 1,
     id: 'com.example.desktop-approval',
@@ -20,8 +33,7 @@ function writeModuleManifest(file, selected, version, changes) {
       match: { host: selected, path: '/demo' },
       action,
     })),
-  }));
-  fs.renameSync(file + '.tmp', file);
+  });
 }
 
 async function verifyModuleApproval({
@@ -206,8 +218,7 @@ async function verifyModuleApproval({
       regex:'^https://api\\.example\\.test/script-header$'},script:metadataRel,'requires-body':false,timeout:1},
     {id:'empty-response-consent',type:'http-response',match:{host:selected,path:'/script-empty-response'},
       script:emptyRel,'requires-body':false,timeout:1}];
-  fs.writeFileSync(manifest + '.tmp', JSON.stringify(withScript));
-  fs.renameSync(manifest + '.tmp', manifest);
+  writeFixtureManifest(manifest, withScript);
   await until('refresh module script fixture', () => automation(app, 'RefreshMitm') === 'OK');
   await until('script fixture pending approval', () => automation(app, 'ModuleUpdatePending', '1.3') === 'OK');
   await until('approve pinned script fixture', () => automation(app, 'ApproveModule', '1.3') === 'OK');

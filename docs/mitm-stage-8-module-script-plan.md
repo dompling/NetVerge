@@ -451,6 +451,11 @@ approved rules on unapproved edits, and compiling active module rewrites to
   body output, grant and revoke, signed response bypass, unchanged fallback,
   and real Windows TLS HEAD/204/205/304 including original exit.
   General streaming responses remain deferred; no asynchronous write queue.
+  Acceptance fixture correction: the expanded script manifest exceeded the
+  existing 2048-byte YAML line limit when serialized as compact JSON.
+  Use one atomic formatted fixture writer for all module revisions and
+  assert both line and total size limits before writing; do not relax the
+  production parser or skip any script acceptance assertions.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,
