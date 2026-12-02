@@ -50,7 +50,7 @@ async function serve(dir) {
     if (pathname === '/script-response' || pathname === '/script-response-other') {
       const {payload,encoding} = scriptResponseFixture(rawQuery);
       const headers = {'Content-Type':rawQuery==='binary=1'?'application/octet-stream':'text/plain; charset=utf-8',
-        'Content-Length':String(payload.length),'ETag':'"original-script-response"'};
+        'Content-Length':String(payload.length),'ETag':'"original-script-response"','X-Custom-Script':'origin'};
       if (encoding) headers['Content-Encoding']=encoding;
       res.writeHead(200,headers);
       res.end(payload);
@@ -71,7 +71,7 @@ async function serve(dir) {
           return;
         }
         res.writeHead(200,{'Content-Type':'application/json'});
-        res.end(JSON.stringify({body:Buffer.concat(chunks).toString('base64'),length:req.headers['content-length']}));
+        res.end(JSON.stringify({body:Buffer.concat(chunks).toString('base64'),length:req.headers['content-length'],custom:req.headers['x-custom-script']??'missing'}));
       });
       return;
     }
@@ -208,6 +208,7 @@ async function probeScript(dir, port, enabled) {
     const expected = change?Buffer.concat([body,Buffer.from('!')]):body;
     assert.deepEqual(Buffer.from(observed.body,'base64'),expected,'upstream script body');
     assert.equal(observed.length,String(expected.length),'upstream Content-Length');
+    assert.equal(observed.custom,change?'request':'missing','upstream custom script header');
     assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
     assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'POST '+authority+target+'\n'),'one origin POST');
     if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
@@ -271,6 +272,8 @@ async function probeResponseScript(dir,port,enabled) {
     assert.equal(actualEncoding,change?undefined:encoding,'Content-Encoding: '+target);
     const actualLength = observed.head.match(/^content-length:[ \t]*(\d+)[ \t]*\r?$/im)?.[1];
     assert.equal(actualLength, String(expected.length), 'Content-Length: '+target);
+    const custom = observed.head.match(/^x-custom-script:[ \t]*([^\r\n]+)/im)?.[1].trim();
+    assert.equal(custom,change?'response':'origin','response custom script header');
     assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit');
     assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'GET '+authority+target+'\n'),'one origin GET');
     if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);

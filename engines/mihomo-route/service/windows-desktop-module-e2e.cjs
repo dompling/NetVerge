@@ -171,7 +171,7 @@ async function verifyModuleApproval({
   fs.writeFileSync(scriptFile, [
     'if ($script.type !== "http-request" || !$script.name.endsWith(":consent") || $script.binaryBodyMode || $environment.system !== "Windows") throw 1;',
     'if (!/^[a-f0-9-]{36}$/.test($request.id) || !/^[a-f0-9-]{36}$/.test($script.sessionID) || $script.startTime <= 0) throw 2;',
-    '$done({body: $request.body === "pair-check" ? $request.id + ":" + $script.sessionID : $request.body + "!"});',
+    '$done({body: $request.body === "pair-check" ? $request.id + ":" + $script.sessionID : $request.body + "!",headers:{"X-Custom-Script":"request"}});',
   ].join('\n'));
   const responseRel = 'scripts/response-consent.js';
   const responseFile = path.join(profileRoot,...responseRel.split('/'));
@@ -181,8 +181,8 @@ async function verifyModuleApproval({
     'if ($request.method === "POST") {',
     '  const [id,session] = $response.body.split(":");',
     '  if (!$script.name.endsWith(":pair-response") || id !== $request.id || !/^[a-f0-9-]{36}$/.test(session) || session === $script.sessionID) throw 3;',
-    '  $done({body:"pair-ok"});',
-    '} else { if (!$script.name.endsWith(":response-consent")) throw 4; $done({body:$response.body+"!"}); }',
+    '  $done({body:"pair-ok",headers:{"X-Custom-Script":"response"}});',
+    '} else { if (!$script.name.endsWith(":response-consent")) throw 4; $done({body:$response.body+"!",headers:{"X-Custom-Script":"response"}}); }',
   ].join('\n'));
   const withScript = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   withScript.version = '1.3';

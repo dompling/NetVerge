@@ -14,7 +14,7 @@ async function exercise(t, options={}) {
     };
     if (message.op==='accept') {
       if (options.revoke) throw new Error('denied');
-      return {body:message.body};
+      return {body:message.body,headers:message.headers};
     }
     return {};
   }};
@@ -28,21 +28,21 @@ async function exercise(t, options={}) {
     assert.match(input.request.id,/^[a-f0-9-]{36}$/);
     assert.equal(input.request.url,'https://api.example.test/demo');
     if(options.fail)return {ok:false,error:'timeout'};
-    return {ok:true,result:{body:input.request.body+'!'}};
+    return {ok:true,result:options.result??{body:input.request.body+'!'}};
   };
   const apply=createRequestScripts({bridge,run,strip});
   const server=http.createServer(async(req,res)=>{
     await apply(req,res,'api.example.test:443','/demo',()=>true);
     const chunks=[];
     for await(const chunk of req)chunks.push(chunk);
-    res.end(JSON.stringify({body:Buffer.concat(chunks).toString('base64'),length:req.headers['content-length']}));
+    res.end(JSON.stringify({body:Buffer.concat(chunks).toString('base64'),length:req.headers['content-length'],custom:req.headers['x-custom-demo']}));
   });
   server.listen(0,'127.0.0.1'); await once(server,'listening');
   t.after(()=>server.close());
   const body=options.body||Buffer.from('hello 世界');
   const value=await new Promise((resolve,reject)=>{
     const req=http.request({host:'127.0.0.1',port:server.address().port,path:'/demo',method:'POST',
-      headers:{'Content-Type':options.type||'text/plain; charset=utf-8','Content-Length':String(body.length),Authorization:'secret'}},res=>{
+      headers:{'Content-Type':options.type||'text/plain; charset=utf-8','Content-Length':String(body.length),Authorization:'secret','X-Custom-Demo':'old',...(options.headers||{})}},res=>{
       const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve(JSON.parse(Buffer.concat(chunks))));
     });
     req.on('error',reject);req.end(body);
@@ -96,4 +96,20 @@ test('regex candidates use existing NFA in declaration order and cancel unmatche
   assert.equal(await prepareForUrl(denied,{op:'prepare_matched'},original,()=>true),null);
   assert.deepEqual(calls.map(x=>x.op),['prepare_matched','cancel']);
   assert.equal(calls[1].ticket,3);
+});
+
+test('request header-only patch preserves body; protected or nominated headers reject the whole result',async t=>{
+  const {value,body,calls}=await exercise(t,{result:{headers:{'X-Custom-Demo':'new'}}});
+  assert.deepEqual(calls,['prepare_matched','accept']);
+  assert.deepEqual(Buffer.from(value.body,'base64'),body);
+  assert.equal(value.custom,'new');
+  for (const options of [
+    {result:{body:'bad',headers:{Host:'other.test'}}},
+    {result:{body:'bad',headers:{'X-Custom-Demo':'new'}},headers:{Connection:'x-custom-demo'}},
+    {result:{body:'bad',headers:{'X-Custom-Demo':'new'}},revoke:true},
+  ]) {
+    const {value,body}=await exercise(t,options);
+    assert.deepEqual(Buffer.from(value.body,'base64'),body);
+    assert.equal(value.custom,'old');
+  }
 });

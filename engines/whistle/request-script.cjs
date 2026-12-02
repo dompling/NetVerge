@@ -121,6 +121,31 @@ async function prepareForUrl(bridge, message, url, live) {
   }
 }
 
+// Revalidate the contained process result before asking native consent to
+// commit. Header names nominated by Connection are hop-by-hop, not patches.
+function checkedResult(result, maxBodyBytes, connection) {
+  if (!result?.ok || !result.result || typeof result.result !== 'object') return null;
+  const value = result.result;
+  if (Object.keys(value).some(key => key !== 'body' && key !== 'headers')) return null;
+  const body = Object.hasOwn(value,'body') ? value.body : null;
+  if (Object.hasOwn(value,'body') && typeof body !== 'string') return null;
+  const bytes = body === null ? null : Buffer.from(body,'utf8');
+  if (bytes && (bytes.toString('utf8') !== body || bytes.length > maxBodyBytes)) return null;
+  const headers = Object.hasOwn(value,'headers')
+    ? require('../script-runner/runner.cjs').normalizeHeaderPatch(value.headers) : [];
+  if (!headers) return null;
+  const hop = new Set(String(connection || '').toLowerCase().split(',').map(v=>v.trim()));
+  if (headers.some(([name])=>hop.has(name))) return null;
+  if (body === null && !headers.length) return null;
+  return {body,bytes,headers};
+}
+
+async function acceptResult(bridge,ticket,result) {
+  const accepted = await bridge.call({op:'accept',ticket,body:result.body,
+    ...(result.headers.length?{headers:result.headers}:{})});
+  return accepted?.body === result.body && JSON.stringify(accepted?.headers ?? []) === JSON.stringify(result.headers);
+}
+
 function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) {
   return async function apply(req, res, authority, pathname, isLive, routeSocket, matchUrl = scriptMatchUrl(authority,req.url,pathname)) {
     const length = bodyLength(req);
@@ -148,23 +173,26 @@ function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) 
       if (!live() || !Number.isInteger(ticket) || !prepared.requiresBody ||
           original.length > prepared.maxBodyBytes || typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return false;
       // No cookies, credentials, internal route headers or query strings
-      // enter the first live script API. Header writes and URL writes remain
-      // unsupported by the isolated runner.
+      // enter the live script API. Only bounded custom output header patches
+      // are permitted; arbitrary header reads and URL writes remain unavailable.
       const request = {id:scriptRequestId(req),url:'https://' + authority.slice(0,-4) + pathname, method:req.method,
         headers:{'Content-Type':req.headers['content-type'],'Content-Length':String(length)},body};
       const result = await run({source:prepared.source,scriptName:prepared.scriptName,phase:'http-request',request,
         timeoutMs:prepared.timeoutMs,...(prepared.argument == null ? {} : {argument:prepared.argument})},{signal});
-      if (!live() || !result?.ok || typeof result.result?.body !== 'string') return false;
-      const changed = result.result.body;
-      const replacement = Buffer.from(changed,'utf8');
-      if (replacement.toString('utf8') !== changed || replacement.length > prepared.maxBodyBytes) return false;
-      const accepted = await bridge.call({op:'accept',ticket,body:changed});
+      const checked = checkedResult(result,prepared.maxBodyBytes,req.headers.connection);
+      if (!live() || !checked) return false;
+      const accepted = await acceptResult(bridge,ticket,checked);
       ticket = undefined;
-      // Native accept is the consent linearization point. A subsequent
-      // revoke cannot recall a result already committed by the native gate.
-      if (!live() || accepted?.body !== changed) return false;
-      try { return replaceBufferedBody(req,original,replacement,strip); }
-      catch { req.destroy(); return false; }
+      if (!live() || !accepted || req.readableEnded || req.readableLength !== original.length) return false;
+      try {
+        if (checked.bytes && !replaceBufferedBody(req,original,checked.bytes,strip)) return false;
+        for (const [name,value] of checked.headers) {
+          strip(req,name);
+          req.headers[name] = value;
+          req.rawHeaders.push(name,value);
+        }
+        return true;
+      } catch { req.destroy(); return false; }
     } catch {
       // Policy refusal, invalid data, runner error and bridge timeout all
       // preserve the buffered original; no retry or alternate route.
@@ -207,13 +235,11 @@ function createResponseScripts({bridge,run,execution}) {
         response:{status:response.status,headers:{'Content-Type':response.contentType,'Content-Length':String(size)},body:response.body},
         ...(prepared.argument == null ? {} : {argument:prepared.argument})};
       const result = await run(input,{signal});
-      if (!live() || !result?.ok || typeof result.result?.body !== 'string') return null;
-      const changed = result.result.body;
-      const bytes = Buffer.from(changed,'utf8');
-      if (bytes.toString('utf8') !== changed || bytes.length > prepared.maxBodyBytes) return null;
-      const accepted = await bridge.call({op:'accept',ticket,body:changed});
+      const checked = checkedResult(result,prepared.maxBodyBytes,response.connection);
+      if (!live() || !checked) return null;
+      const accepted = await acceptResult(bridge,ticket,checked);
       ticket = undefined;
-      return live() && accepted?.body === changed ? changed : null;
+      return live() && accepted ? {body:checked.body,headers:checked.headers} : null;
     } catch {
       return null;
     } finally {

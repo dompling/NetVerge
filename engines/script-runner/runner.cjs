@@ -56,9 +56,27 @@ function bodyAllowed(input) {
   return own(input.phase === 'http-request' ? input.request : input.response, 'body');
 }
 
+// A deliberately narrow patch, not a replacement for the original headers.
+const blockedHeaderName = /auth|token|secret|password|passwd|cookie|session|credential|jwt|bearer|api-key|access-key|private-key|client-key|signature|forwarded|proxy|whistle|route|host/i;
+function normalizeHeaderPatch(headers) {
+  if (!record(headers)) return null;
+  const entries = Object.entries(headers), seen = new Set(), pairs = [];
+  if (entries.length > 4) return null;
+  for (const [name,value] of entries) {
+    const lower = name.toLowerCase();
+    if (!/^x-custom-[a-z0-9-]{1,91}$/.test(lower) || blockedHeaderName.test(lower.slice(9)) ||
+        seen.has(lower) || typeof value !== 'string' || value.length > 1024 ||
+        /[^\x20-\x7e]/.test(value)) return null;
+    seen.add(lower);
+    pairs.push([lower,value]);
+  }
+  return pairs;
+}
+
 function validResult(result, input) {
-  return fields(result, ['body']) &&
-    (!own(result, 'body') || (bodyAllowed(input) && bounded(result.body, MAX_BODY)));
+  return fields(result, ['body','headers']) &&
+    (!own(result, 'body') || (bodyAllowed(input) && bounded(result.body, MAX_BODY))) &&
+    (!own(result, 'headers') || normalizeHeaderPatch(result.headers) !== null);
 }
 
 // This function is serialized into QuickJS, not called in Node. It exposes no
@@ -90,14 +108,35 @@ function guestBootstrap(snapshot) {
       }
       const names = ownKeys(value);
       if (names.length === 0) return;
-      if (names.length !== 1 || names[0] !== 'body' || !allowBody) {
-        valid = false; return;
+      if (names.length > 2) { valid = false; return; }
+      let encoded = '{';
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        const property = descriptor(value, name);
+        if (!property || (name !== 'body' && name !== 'headers')) { valid = false; return; }
+        if (i) encoded += ',';
+        if (name === 'body') {
+          if (!allowBody || typeof property.value !== 'string' || property.value.length > 262144) {
+            valid = false; return;
+          }
+          encoded += '"body":' + stringify(property.value);
+        } else {
+          const headers = property.value;
+          if (!headers || typeof headers !== 'object' || isArray(headers)) { valid = false; return; }
+          const keys = ownKeys(headers);
+          if (keys.length > 4) { valid = false; return; }
+          encoded += '"headers":{';
+          for (let j = 0; j < keys.length; j++) {
+            const key = keys[j], field = descriptor(headers,key);
+            if (typeof key !== 'string' || key.length > 100 || !field ||
+                typeof field.value !== 'string' || field.value.length > 1024) { valid = false; return; }
+            if (j) encoded += ',';
+            encoded += stringify(key) + ':' + stringify(field.value);
+          }
+          encoded += '}';
+        }
       }
-      const property = descriptor(value, 'body');
-      if (!property || typeof property.value !== 'string' || property.value.length > 262144) {
-        valid = false; return;
-      }
-      result = '{"body":' + stringify(property.value) + '}';
+      result = encoded + '}';
     } catch {
       valid = false;
     }
@@ -283,4 +322,4 @@ function runScript(input, { signal } = {}) {
 }
 
 if (require.main === module) childMain();
-module.exports = { runScript };
+module.exports = { runScript, normalizeHeaderPatch };

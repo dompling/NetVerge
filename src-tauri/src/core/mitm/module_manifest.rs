@@ -186,7 +186,7 @@ fn normalize_match_condition(
     }
 }
 
-fn validate_header_map(map: BTreeMap<String, String>, prefix: &str, limit: usize) -> Result<Vec<(String, String)>> {
+pub(super) fn validate_header_map(map: BTreeMap<String, String>, prefix: &str, limit: usize) -> Result<Vec<(String, String)>> {
     ensure!((1..=4).contains(&map.len()), "header map must specify 1..=4 headers");
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(map.len());

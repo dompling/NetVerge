@@ -27,7 +27,7 @@ enum Message {
     PrepareMatched { scope: RequestScope },
     PrepareResponse { scope: RequestScope, status: u16 },
     SelectMatched { ticket: u32, index: usize },
-    Accept { ticket: u32, body: Option<String> },
+    Accept { ticket: u32, body: Option<String>, headers: Option<Vec<(String, String)>> },
     Cancel { ticket: u32 },
 }
 
@@ -56,6 +56,23 @@ pub(in crate::core::mitm) struct Bridge {
     pending: Option<Pending>,
     selection: Option<Selection>,
     handshaken: bool,
+}
+
+// Reuse the existing declarative header name/value validator, then apply
+// the narrower script-only ASCII and reserved-name restrictions.
+fn validate_header_patch(headers: &[(String, String)]) -> Result<()> {
+    if headers.is_empty() { return Ok(()); }
+    let map: std::collections::BTreeMap<_, _> = headers.iter().cloned().collect();
+    ensure!(map.len() == headers.len(), "duplicate script header");
+    super::super::module_manifest::validate_header_map(map, "x-custom-", 91)?;
+    for (name, value) in headers {
+        ensure!(name == &name.to_ascii_lowercase() && value.bytes().all(|b| (0x20..=0x7e).contains(&b)),
+            "invalid script header");
+        ensure!(!["auth","token","secret","password","passwd","cookie","session","credential","jwt","bearer",
+            "api-key","access-key","private-key","client-key","signature","forwarded","proxy","whistle","route","host"]
+            .iter().any(|word| name[9..].contains(*word)), "reserved script header");
+    }
+    Ok(())
 }
 
 fn prepared_value(id: u32, prepared: &PreparedRequestScript) -> Value {
@@ -152,11 +169,12 @@ impl Bridge {
                 self.pending = Some(Pending { id, scope, prepared, deadline: Instant::now() + Duration::from_secs(10) });
                 value
             }
-            Message::Accept { ticket, body } => {
+            Message::Accept { ticket, body, headers } => {
                 let pending = self.pending.take().ok_or_else(|| anyhow::anyhow!("unknown ticket"))?;
                 ensure!(pending.id == ticket, "unknown ticket");
+                if let Some(patch) = &headers { validate_header_patch(patch)?; }
                 let body = request_gate::accept(&mut grants, &ctx, pending.prepared, &pending.scope, body)?;
-                json!({"body": body})
+                json!({"body": body, "headers": headers})
             }
             _ => anyhow::bail!("invalid bridge message"),
         };
@@ -225,6 +243,7 @@ mod tests {
             json!({"op":"prepare_response","status":200,"scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":3}}),
             json!({"op":"accept","ticket":1,"body":"new"}),
             json!({"op":"accept","ticket":1,"body":null}),
+            json!({"op":"accept","ticket":1,"body":null,"headers":[["x-custom-demo","yes"]]}),
             json!({"op":"cancel","ticket":1}),
             json!({"op":"select_matched","ticket":1,"index":0}),
         ] {
@@ -252,6 +271,23 @@ mod tests {
         assert!(fresh.receive(&frame("session-a", 1, json!({"op":"ping","extra":true}))).is_err());
         assert!(!fresh.handshaken);
         assert_eq!(fresh.last_id, 0);
+        Ok(())
+    }
+    #[test]
+    fn script_header_patch_rejects_reserved_duplicates_and_invalid_values() -> Result<()> {
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        validate_header_patch(&[pair("x-custom-demo","yes")])?;
+        for bad in [
+            vec![pair("host","other.test")],
+            vec![pair("x-custom-token","secret")],
+            vec![pair("x-custom-demo","a"),pair("x-custom-demo","b")],
+            vec![pair("X-Custom-Demo","a")],
+            vec![pair("x-custom-demo","a\r\nb")],
+            vec![pair("x-custom-demo","é")],
+            vec![pair("x-custom-demo",&"x".repeat(1025))],
+        ] {
+            assert!(validate_header_patch(&bad).is_err());
+        }
         Ok(())
     }
     #[test]

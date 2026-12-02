@@ -86,6 +86,26 @@ function decodeText(buffer, charset) {
   return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
 }
 
+// Apply a validated script patch to the held response headers, preserving
+// unrelated fields, including duplicate Set-Cookie values.
+function patchHeaders(res, explicit, patch) {
+  if (!patch?.length) return explicit;
+  const names = new Set(patch.map(([name])=>name));
+  for (const name of names) res.removeHeader(name);
+  if (Array.isArray(explicit)) {
+    const out=[];
+    for (let i=0;i+1<explicit.length;i+=2) {
+      if (!names.has(String(explicit[i]).toLowerCase())) out.push(explicit[i],explicit[i+1]);
+    }
+    for (const [name,value] of patch) out.push(name,value);
+    return out;
+  }
+  const out={...explicit};
+  for (const key of Object.keys(out)) if (names.has(key.toLowerCase())) delete out[key];
+  for (const [name,value] of patch) out[name]=value;
+  return out;
+}
+
 function rewriteHeadersForBody(res, explicit, byteLength, charsetChanged) {
   const drop = new Set(['content-encoding', 'transfer-encoding', 'content-length', 'etag', 'content-md5']);
   for (const name of res.getHeaderNames()) {
@@ -261,8 +281,10 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
       flushHead(savedExplicit);
       return finishEnd(rawBody, cb);
     }
-    const finish = (scriptText) => {
+    const finish = (scriptResult) => {
     if (this.destroyed || this.writableEnded) return this;
+    const scriptText = typeof scriptResult === 'string' ? scriptResult : scriptResult?.body;
+    const patch = scriptResult?.headers;
     let text = typeof scriptText === 'string' ? scriptText : originalText;
     let hit = false;
     const scriptHit = typeof scriptText === 'string' && scriptText !== originalText;
@@ -292,14 +314,18 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
       text = text.replaceAll(search, () => value);
       hit = true;
     }
-    if ((!hit && !scriptHit) || Buffer.byteLength(text) > MAX_BODY_BYTES) {
+    if (Buffer.byteLength(text) > MAX_BODY_BYTES) {
       flushHead(savedExplicit);
+      return finishEnd(rawBody, cb);
+    }
+    if (!hit && !scriptHit) {
+      flushHead(patchHeaders(this,savedExplicit,patch));
       return finishEnd(rawBody, cb);
     }
     const out = Buffer.from(text, 'utf8');
     const updated = rewriteHeadersForBody(this, savedExplicit, out.length, charset !== 'utf-8');
     if (hit) onHit();
-    flushHead(updated);
+    flushHead(patchHeaders(this,updated,patch));
     return finishEnd(out, cb);
     };
     if (scriptEligible && rawBody.length === Number(getHeader(this, savedExplicit, 'content-length')) &&
@@ -308,7 +334,8 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
       // The same bounded buffer powers both scripts and existing rewrites.
       // Apply the script first, then existing module/local literal rules.
       Promise.resolve().then(() => script({
-        status: savedStatus, body: originalText, contentType: getHeader(this, savedExplicit, 'content-type')
+        status: savedStatus, body: originalText, contentType: getHeader(this, savedExplicit, 'content-type'),
+        connection: getHeader(this, savedExplicit, 'connection')
       })).then(finish, () => finish(null)).catch(() => this.destroy());
       return this;
     }

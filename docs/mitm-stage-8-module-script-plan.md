@@ -411,6 +411,22 @@ approved rules on unapproved edits, and compiling active module rewrites to
   name and a paired real Windows request/response that checks shared request
   ID and distinct session IDs without persistent state. Header/URL/status
   writes, networking, storage and binary APIs remain separate gated work.
+- 8.7f2b: bounded $done({headers}) output patch for the existing admitted
+  body-script paths, not unrestricted replacement of HTTP headers. Request
+  and response may set/replace up to four X-Custom-* names, 1024 printable
+  ASCII bytes each; reject reserved/sensitive-looking names, duplicate
+  case-insensitive names, Connection-nominated fields, getters and malformed
+  completion. No header removal or arbitrary header reads. Validate in the
+  contained runner, trusted worker and native accept boundary (reuse native
+  declarative header validator). Body and header outputs share one consent
+  ticket; invalid output rejects both. Header-only response changes preserve
+  exact compressed bytes, Content-Length and ETag. Request declarative
+  rules still run after scripts; response header scripts patch the held
+  headers after declarative header rules. Existing scoped body limits,
+  first-match policy and original route remain unchanged. Unit tests cover
+  patch-only, combined outputs and denial; real Windows probes verify
+  request header at origin and response header at client, including
+  unchanged fallback and compressed response cases.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

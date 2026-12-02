@@ -19,7 +19,7 @@ async function exercise(t,opts={}) {
     }
     if(message.op==='accept') {
       if(opts.revoke) throw Error('revoked');
-      return {body:message.body};
+      return {body:message.body,headers:message.headers};
     }
     return {};
   }};
@@ -32,7 +32,7 @@ async function exercise(t,opts={}) {
     assert.equal(input.response.status,200);
     assert.equal(input.response.headers['Content-Length'],String(Buffer.byteLength(input.response.body)));
     assert.equal(input.response.headers['Content-Encoding'],undefined);
-    return opts.fail?{ok:false,error:'timeout'}:{ok:true,result:{body:input.response.body+(opts.noop?'':'!')}};
+    return opts.fail?{ok:false,error:'timeout'}:{ok:true,result:opts.result??{body:input.response.body+(opts.noop?'':'!')}};
   };
   const execution={busy:false};
   const apply=createResponseScripts({bridge,run,execution});
@@ -40,7 +40,7 @@ async function exercise(t,opts={}) {
   const wire=opts.wire || (opts.compress?opts.compress(original):original);
   const server=http.createServer((req,res)=>{
     installBodyRewrite(req,res,opts.rules||[],()=>{},response=>apply(req,res,'api.example.test:443','/demo',()=>true,null,response));
-    res.writeHead(200,{'Content-Type':opts.type||'text/plain; charset=utf-8','Content-Length':wire.length,ETag:'"old"',
+    res.writeHead(200,{'Content-Type':opts.type||'text/plain; charset=utf-8','Content-Length':wire.length,ETag:'"old"','X-Custom-Demo':'old',
       ...(opts.encoding?{'Content-Encoding':opts.encoding}:{}),...opts.headers});
     res.write(wire.subarray(0,2));
     res.end(wire.subarray(2));
@@ -124,4 +124,23 @@ test('invalid, stacked and oversized compressed bodies never reach the guest',as
   assert.deepEqual(calls,['prepare_response']);
   assert.deepEqual(sizes,[1025]);
   assert.deepEqual(observed.body,wire);
+});
+
+test('response header-only patch keeps gzip bytes and validators; invalid patch is atomic',async t=>{
+  const base={encoding:'gzip',compress:zlib.gzipSync};
+  const {observed,wire}=await exercise(t,{...base,result:{headers:{'X-Custom-Demo':'new'}}});
+  assert.deepEqual(observed.body,wire);
+  assert.equal(observed.headers['content-encoding'],'gzip');
+  assert.equal(observed.headers.etag,'"old"');
+  assert.equal(observed.headers['x-custom-demo'],'new');
+  for(const options of [
+    {result:{body:'bad',headers:{'Set-Cookie':'bad'}}},
+    {result:{body:'bad',headers:{'X-Custom-Demo':'new'}},headers:{Connection:'x-custom-demo'}},
+    {result:{body:'bad',headers:{'X-Custom-Demo':'new'}},revoke:true},
+  ]) {
+    const {observed,wire}=await exercise(t,{...base,...options});
+    assert.deepEqual(observed.body,wire);
+    assert.equal(observed.headers['x-custom-demo'],'old');
+    assert.equal(observed.headers.etag,'"old"');
+  }
 });

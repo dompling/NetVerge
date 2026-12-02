@@ -109,3 +109,21 @@ test('Surge metadata is immutable, truthful and invocation-local', async () => {
   assert.equal((await runScript(fixture('$done()',{scriptName:'bad name'}))).error,'invalid-input');
   assert.equal((await runScript(fixture('$done()',{request:{...request,id:'invalid'}}))).error,'invalid-input');
 });
+
+test('custom header patches are bounded data, support header-only and reject unsafe names',async()=>{
+  for(const source of [
+    '$done({headers:{Host:"other.test"}})',
+    '$done({headers:{"Content-Length":"1"}})',
+    '$done({headers:{"X-Custom-Token":"value"}})',
+    '$done({headers:{"X-Custom-A":"a","x-custom-a":"b"}})',
+    '$done({headers:{"X-Custom-A":"a\\r\\nb"}})',
+    '$done({headers:{"X-Custom-A":null}})',
+    '$done({headers:{"X-Custom-A":"x".repeat(1025)}})',
+    '$done({headers:{get "X-Custom-A"(){return "a"}}})',
+    '$done({body:"partial",headers:{"Authorization":"bad"}})',
+  ]) assert.equal((await runScript(fixture(source))).error,'invalid-completion',source);
+  const accepted=await runScript(fixture('const h={"X-Custom-Demo":"before"};$done({headers:h});h["X-Custom-Demo"]="after";'));
+  assert.deepEqual(accepted,{ok:true,result:{headers:{"X-Custom-Demo":"before"}}});
+  assert.deepEqual(await runScript(fixture('$done({body:"new",headers:{"X-Custom-Demo":"ok"}})')),
+    {ok:true,result:{body:"new",headers:{"X-Custom-Demo":"ok"}}});
+});
