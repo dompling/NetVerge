@@ -64,6 +64,12 @@ async function serve(dir) {
         if (size > 262144) req.destroy(); else chunks.push(chunk);
       });
       req.on('end', () => {
+        if (pathname === '/script-body' && rawQuery === 'pair=1') {
+          const payload = Buffer.concat(chunks);
+          res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Content-Length':String(payload.length)});
+          res.end(payload);
+          return;
+        }
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({body:Buffer.concat(chunks).toString('base64'),length:req.headers['content-length']}));
       });
@@ -206,6 +212,23 @@ async function probeScript(dir, port, enabled) {
     assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'POST '+authority+target+'\n'),'one origin POST');
     if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
     else assert.equal(response.fingerprint,originLeaf.fingerprint256);
+  }
+  // The paired request/response scripts correlate via the same opaque ID;
+  // different invocation session IDs must not be reused between phases.
+  {
+    const host=selected,target='/script-body?pair=1',body=Buffer.from('pair-check');
+    const ip=await fakeAddress(port,host);
+    const beforeExit=fs.readFileSync(exitLog,'utf8');
+    const beforeOrigin=fs.readFileSync(originLog,'utf8');
+    const response=await dialTun(ip,host,443,workerCA,20000,target,false,
+      'Content-Type: text/plain\r\nContent-Length: '+body.length+'\r\n',{method:'POST',body});
+    const expected=enabled?'pair-ok':'pair-check';
+    assert.match(response.response,/^HTTP\/1\.[01] 200 /);
+    assert.equal(decodeHttpResponse(response.raw).body.toString('utf8'),expected,'paired script metadata');
+    assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
+    assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit for pair');
+    assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+'POST '+authority+target+'\n'),'one origin POST for pair');
+    console.log('PASS: paired script metadata '+(enabled?'shared request ID and distinct script session IDs':'unchanged fallback'));
   }
   console.log('PASS: request script '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit, TLS, scope and exact body length');
 }

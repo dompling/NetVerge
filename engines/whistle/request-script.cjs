@@ -1,6 +1,15 @@
 'use strict';
 
 const { getCompiledRegex } = require('./url-regex.cjs');
+const { randomUUID } = require('node:crypto');
+// Per admitted IncomingMessage, not a user header or global identifier.
+// The weak key shares the opaque ID across both phases without retaining requests.
+const requestIds = new WeakMap();
+function scriptRequestId(req) {
+  let id = requestIds.get(req);
+  if (!id) { id = randomUUID(); requestIds.set(req,id); }
+  return id;
+}
 const MAX_BODY = 256 * 1024;
 const METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
@@ -137,13 +146,13 @@ function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) 
       if (prepared == null) return false;
       ticket = prepared.ticket;
       if (!live() || !Number.isInteger(ticket) || !prepared.requiresBody ||
-          original.length > prepared.maxBodyBytes || typeof prepared.source !== 'string') return false;
+          original.length > prepared.maxBodyBytes || typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return false;
       // No cookies, credentials, internal route headers or query strings
       // enter the first live script API. Header writes and URL writes remain
       // unsupported by the isolated runner.
-      const request = {url:'https://' + authority.slice(0,-4) + pathname, method:req.method,
+      const request = {id:scriptRequestId(req),url:'https://' + authority.slice(0,-4) + pathname, method:req.method,
         headers:{'Content-Type':req.headers['content-type'],'Content-Length':String(length)},body};
-      const result = await run({source:prepared.source,phase:'http-request',request,
+      const result = await run({source:prepared.source,scriptName:prepared.scriptName,phase:'http-request',request,
         timeoutMs:prepared.timeoutMs,...(prepared.argument == null ? {} : {argument:prepared.argument})},{signal});
       if (!live() || !result?.ok || typeof result.result?.body !== 'string') return false;
       const changed = result.result.body;
@@ -192,9 +201,9 @@ function createResponseScripts({bridge,run,execution}) {
       if (prepared == null) return null;
       ticket = prepared.ticket;
       if (!live() || !Number.isInteger(ticket) || prepared.phase !== 'http-response' ||
-          !prepared.requiresBody || size > prepared.maxBodyBytes || typeof prepared.source !== 'string') return null;
-      const input = {source:prepared.source,phase:'http-response',timeoutMs:prepared.timeoutMs,
-        request:{url:'https://'+authority.slice(0,-4)+pathname,method:req.method,headers:{}},
+          !prepared.requiresBody || size > prepared.maxBodyBytes || typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return null;
+      const input = {source:prepared.source,scriptName:prepared.scriptName,phase:'http-response',timeoutMs:prepared.timeoutMs,
+        request:{id:scriptRequestId(req),url:'https://'+authority.slice(0,-4)+pathname,method:req.method,headers:{}},
         response:{status:response.status,headers:{'Content-Type':response.contentType,'Content-Length':String(size)},body:response.body},
         ...(prepared.argument == null ? {} : {argument:prepared.argument})};
       const result = await run(input,{signal});

@@ -10,7 +10,7 @@ async function exercise(t, options={}) {
   const bridge={async call(message){
     calls.push(message.op);
     if (message.op==='prepare_matched') return options.denied?null:{
-      ticket:1,source:'$done()',requiresBody:true,maxBodyBytes:1024,timeoutMs:1000,
+      ticket:1,source:'$done()',scriptName:'example:request',requiresBody:true,maxBodyBytes:1024,timeoutMs:1000,
     };
     if (message.op==='accept') {
       if (options.revoke) throw new Error('denied');
@@ -24,6 +24,8 @@ async function exercise(t, options={}) {
   };
   const run=async input=>{
     assert.equal(input.request.headers.Authorization,undefined);
+    assert.equal(input.scriptName,'example:request');
+    assert.match(input.request.id,/^[a-f0-9-]{36}$/);
     assert.equal(input.request.url,'https://api.example.test/demo');
     if(options.fail)return {ok:false,error:'timeout'};
     return {ok:true,result:{body:input.request.body+'!'}};

@@ -14,7 +14,7 @@ async function exercise(t,opts={}) {
     if(message.op==='prepare_response') {
       sizes.push(message.scope.bodyLen);
       return opts.denied || message.scope.bodyLen > 1024 ? null : {
-        ticket:1,phase:'http-response',requiresBody:true,maxBodyBytes:1024,timeoutMs:1000,source:'$done()'
+        ticket:1,phase:'http-response',scriptName:'example:response',requiresBody:true,maxBodyBytes:1024,timeoutMs:1000,source:'$done()'
       };
     }
     if(message.op==='accept') {
@@ -25,6 +25,8 @@ async function exercise(t,opts={}) {
   }};
   const run=async input=>{
     assert.equal(input.phase,'http-response');
+    assert.equal(input.scriptName,'example:response');
+    assert.match(input.request.id,/^[a-f0-9-]{36}$/);
     assert.equal(input.request.url,'https://api.example.test/demo');
     assert.deepEqual(input.request.headers,{});
     assert.equal(input.response.status,200);

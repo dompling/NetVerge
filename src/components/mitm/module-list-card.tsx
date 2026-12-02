@@ -218,7 +218,8 @@ export function ModuleListCard() {
                 script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests, and the first
                 matching script for fixed-length UTF-8 JSON or plain-text 2xx responses (identity, gzip, deflate,
                 Brotli or Zstd where supported). A modified compressed response is sent uncompressed.
-                URL regex uses the bounded rewrite matcher on the original URL. URL/header changes and streaming bodies are not supported yet.
+                URL regex uses the bounded rewrite matcher on the original URL. Script metadata includes $script,
+                $request.id and the actual runtime OS ($environment.system). URL/header changes and streaming bodies are not supported yet.
                 Consent expires on profile switch or app restart.
               </Alert>
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>

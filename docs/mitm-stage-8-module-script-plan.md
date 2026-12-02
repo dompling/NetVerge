@@ -398,6 +398,19 @@ approved rules on unapproved edits, and compiling active module rewrites to
   is passed into guest metadata. Exact-only first match retains the existing
   single prepare round trip. Tests cover order, no-match cancel, revoke/regrant,
   query-specific request/response matching and original-route invariants.
+- 8.7f2a: add the safe Surge-style metadata surface: immutable
+  $script.name (approved module ID:script ID), type, startTime (epoch
+  seconds), sessionID (fresh random UUID), binaryBodyMode=false;
+  $request.id (opaque UUID shared by both phases of the same admitted
+  IncomingMessage via WeakMap); and $environment.system (actual OS only).
+  No Surge version/build spoofing, device ID, $network, secrets or new host
+  bindings. Preserve existing argument/no-op/body-only behavior and the
+  query/header redaction boundary. Runner validates metadata and creates
+  invocation-local session IDs inside the contained process. Tests cover
+  immutable metadata, malformed input, repeated invocations, native pinned
+  name and a paired real Windows request/response that checks shared request
+  ID and distinct session IDs without persistent state. Header/URL/status
+  writes, networking, storage and binary APIs remain separate gated work.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

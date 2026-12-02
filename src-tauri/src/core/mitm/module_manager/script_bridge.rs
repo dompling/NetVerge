@@ -60,7 +60,7 @@ pub(in crate::core::mitm) struct Bridge {
 
 fn prepared_value(id: u32, prepared: &PreparedRequestScript) -> Value {
     json!({"ticket": id, "source": &prepared.source,
-        "phase": prepared.phase(), "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
+        "phase": prepared.phase(), "scriptName": prepared.script_name(), "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
         "requiresBody": prepared.requires_body(), "maxBodyBytes": prepared.max_body_bytes()})
 }
 

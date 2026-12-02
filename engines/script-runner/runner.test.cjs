@@ -82,3 +82,30 @@ test('cancellation terminates contained execution and releases concurrency', asy
   assert.deepEqual(await runScript(fixture('$done()'), { signal: controller.signal }), { ok: false, error: 'cancelled' });
   assert.deepEqual(await runScript(fixture('$done()')), { ok: true, result: {} });
 });
+
+test('Surge metadata is immutable, truthful and invocation-local', async () => {
+  const id = 'd12a1c09-8ab2-4e04-9f47-123456789abc';
+  const request = {...fixture('').request,id};
+  const source = [
+    '"use strict";',
+    'if (!Object.isFrozen($script) || !Object.isFrozen($environment) || !Object.isFrozen($request)) throw 1;',
+    'if ($script.name !== "com.example.module:hook" || $script.type !== "http-response" || $script.binaryBodyMode !== false) throw 2;',
+    'if (typeof $script.startTime !== "number" || Math.abs(Date.now()/1000-$script.startTime)>10) throw 3;',
+    'if (Object.keys($environment).join() !== "system" || typeof $network !== "undefined") throw 4;',
+    'try {$script.name="tampered"} catch {}',
+    '$done({body: JSON.stringify({name:$script.name, id:$request.id, session:$script.sessionID, os:$environment.system})});',
+  ].join('\n');
+  const input = fixture(source,{request,scriptName:'com.example.module:hook'});
+  const first = await runScript(input), second = await runScript(input);
+  assert.equal(first.ok,true);
+  assert.equal(second.ok,true);
+  const a=JSON.parse(first.result.body), b=JSON.parse(second.result.body);
+  assert.equal(a.name,'com.example.module:hook');
+  assert.equal(a.id,id);
+  assert.equal(b.id,id);
+  assert.match(a.session,/^[a-f0-9-]{36}$/);
+  assert.notEqual(a.session,b.session);
+  assert.equal(a.os,({win32:'Windows',darwin:'macOS',linux:'Linux'})[process.platform]??'Unknown');
+  assert.equal((await runScript(fixture('$done()',{scriptName:'bad name'}))).error,'invalid-input');
+  assert.equal((await runScript(fixture('$done()',{request:{...request,id:'invalid'}}))).error,'invalid-input');
+});

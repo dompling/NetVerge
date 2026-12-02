@@ -3,6 +3,7 @@
 // Stage 8.7a: a disposable process for each invocation. No HTTP worker hookup
 // until the Windows isolation/approval gates are complete.
 const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const path = require('node:path');
 
@@ -29,15 +30,18 @@ function validHeaders(headers) {
 }
 
 function validInvocation(input) {
-  if (!fields(input, ['source', 'phase', 'request', 'response', 'argument', 'timeoutMs']) ||
+  if (!fields(input, ['source', 'phase', 'request', 'response', 'argument', 'timeoutMs', 'scriptName']) ||
       !bounded(input.source, MAX_SOURCE) || !input.source.length ||
       !['http-request', 'http-response'].includes(input.phase) ||
       !Number.isInteger(input.timeoutMs) || input.timeoutMs < 50 || input.timeoutMs > 5000 ||
+      (own(input, 'scriptName') && (!bounded(input.scriptName, 256) || !/^[A-Za-z0-9_.:-]+$/.test(input.scriptName))) ||
       (own(input, 'argument') && !bounded(input.argument, 4096))) return false;
   const request = input.request;
-  if (!fields(request, ['url', 'method', 'headers', 'body']) ||
+  if (!fields(request, ['url', 'method', 'headers', 'body', 'id']) ||
       !bounded(request.url, 4096) || !/^https:\/\/[^/\s]+(?:\/[^\s]*)?$/.test(request.url) ||
       typeof request.method !== 'string' || !/^[A-Z]{1,16}$/.test(request.method) ||
+      (own(request, 'id') && (typeof request.id !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(request.id))) ||
       !validHeaders(request.headers) ||
       (own(request, 'body') && !bounded(request.body, MAX_BODY))) return false;
   if (input.phase === 'http-request') return !own(input, 'response');
@@ -100,6 +104,8 @@ function guestBootstrap(snapshot) {
   }
   const globals = {
     $request: { value: freeze(snapshot.request) },
+    $script: { value: freeze(snapshot.script) },
+    $environment: { value: freeze(snapshot.environment) },
     $argument: { value: snapshot.argument },
     $done: { value: done },
     // Deliberately drop script logs until a sanitized logging broker exists.
@@ -127,7 +133,17 @@ async function evaluate(input) {
     });
     context = runtime.newContext();
     const snapshot = {
-      request: input.request,
+      request: { ...input.request, id: input.request.id ?? randomUUID() },
+      script: {
+        name: input.scriptName ?? 'netverge-script',
+        type: input.phase,
+        startTime: Date.now() / 1000,
+        sessionID: randomUUID(),
+        binaryBodyMode: false,
+      },
+      // Report the real runtime OS only. Never impersonate a Surge build,
+      // expose device identifiers, environment variables or network state.
+      environment: { system: ({win32:'Windows',darwin:'macOS',linux:'Linux'})[process.platform] ?? 'Unknown' },
       response: input.response,
       argument: input.argument ?? '',
       allowBody: bodyAllowed(input),

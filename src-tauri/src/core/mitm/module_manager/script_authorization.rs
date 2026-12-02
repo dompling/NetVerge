@@ -150,6 +150,7 @@ pub(super) mod request_gate {
         pub fn max_body_bytes(&self) -> usize { self.pin.entry.max_size.unwrap_or(262_144) as usize }
         pub fn requires_body(&self) -> bool { self.pin.entry.requires_body }
         pub fn phase(&self) -> &str { &self.pin.entry.kind }
+        pub fn script_name(&self) -> String { format!("{}:{}", self.module_id, self.pin.entry.id) }
     }
 
     fn checked_pin(

@@ -168,18 +168,33 @@ async function verifyModuleApproval({
   const scriptRel = 'scripts/consent.js';
   const scriptFile = path.join(profileRoot, ...scriptRel.split('/'));
   fs.mkdirSync(path.dirname(scriptFile), { recursive: true });
-  fs.writeFileSync(scriptFile, '$done({body: $request.body + "!"});\n');
+  fs.writeFileSync(scriptFile, [
+    'if ($script.type !== "http-request" || !$script.name.endsWith(":consent") || $script.binaryBodyMode || $environment.system !== "Windows") throw 1;',
+    'if (!/^[a-f0-9-]{36}$/.test($request.id) || !/^[a-f0-9-]{36}$/.test($script.sessionID) || $script.startTime <= 0) throw 2;',
+    '$done({body: $request.body === "pair-check" ? $request.id + ":" + $script.sessionID : $request.body + "!"});',
+  ].join('\n'));
   const responseRel = 'scripts/response-consent.js';
   const responseFile = path.join(profileRoot,...responseRel.split('/'));
-  fs.writeFileSync(responseFile,'$done({body: $response.body + "!"});\n');
+  fs.writeFileSync(responseFile,[
+    'if ($script.type !== "http-response" || $script.binaryBodyMode || $environment.system !== "Windows") throw 1;',
+    'if (!/^[a-f0-9-]{36}$/.test($request.id) || !/^[a-f0-9-]{36}$/.test($script.sessionID)) throw 2;',
+    'if ($request.method === "POST") {',
+    '  const [id,session] = $response.body.split(":");',
+    '  if (!$script.name.endsWith(":pair-response") || id !== $request.id || !/^[a-f0-9-]{36}$/.test(session) || session === $script.sessionID) throw 3;',
+    '  $done({body:"pair-ok"});',
+    '} else { if (!$script.name.endsWith(":response-consent")) throw 4; $done({body:$response.body+"!"}); }',
+  ].join('\n'));
   const withScript = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   withScript.version = '1.3';
   withScript.scripts = [{ id: 'consent', type: 'http-request',
     match: { host: selected, path: '/script-body', method: 'POST',
-      regex: '^https://api\\.example\\.test/script-body(?:\\?go=1)?$' }, script: scriptRel,
+      regex: '^https://api\\.example\\.test/script-body(?:\\?(?:go|pair)=1)?$' }, script: scriptRel,
     'requires-body': true, 'max-size': 1024, timeout: 1 },
     {id:'response-consent',type:'http-response',match:{host:selected,path:'/script-response',method:'GET',
       regex:'^https://api\\.example\\.test/script-response(?:\\?[^s].*)?$'},
+      script:responseRel,'requires-body':true,'max-size':1024,timeout:1},
+    {id:'pair-response',type:'http-response',match:{host:selected,path:'/script-body',method:'POST',
+      regex:'^https://api\\.example\\.test/script-body\\?pair=1$'},
       script:responseRel,'requires-body':true,'max-size':1024,timeout:1}];
   fs.writeFileSync(manifest + '.tmp', JSON.stringify(withScript));
   fs.renameSync(manifest + '.tmp', manifest);

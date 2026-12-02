@@ -289,6 +289,7 @@ scripts:
             .context("expected approved matching body script")?;
         assert_eq!(ticket.source, source);
         assert_eq!(ticket.phase(), "http-request");
+        assert_eq!(ticket.script_name(), "com.example.request:request");
         assert!(request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), "http-response")?.is_none());
         assert_eq!(ticket.argument(), Some("test"));
         assert_eq!(ticket.timeout_ms(), 2000);
