@@ -218,7 +218,8 @@ export function ModuleListCard() {
                 script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH requests; metadata-only scripts
                 for body-less GET, HEAD, OPTIONS or DELETE requests; and the first
                 matching script for fixed-length UTF-8 JSON or plain-text 2xx responses (identity, gzip, deflate,
-                Brotli or Zstd where supported). A modified compressed response is sent uncompressed.
+                Brotli or Zstd where supported), plus metadata-only scripts for HEAD and 204/205/304 responses.
+                A modified compressed response is sent uncompressed.
                 URL regex uses the bounded rewrite matcher on the original URL. Script metadata includes $script,
                 $request.id and the actual runtime OS ($environment.system). Only X-Custom-* header patches are supported (up to four, non-sensitive names). URL changes, header removal and streaming bodies are not supported yet.
                 Consent expires on profile switch or app restart.

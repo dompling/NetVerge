@@ -43,8 +43,15 @@ async function serve(dir) {
   const origin = https.createServer({ key: certs.key, cert: certs.cert }, (req, res) => {
     fs.appendFileSync(path.join(dir, 'origin-requests'), req.method + ' ' + (req.headers.host || '') + req.url + '\n');
     const [pathname, rawQuery = ''] = req.url.split('?');
-    if (!['/netverge-proof', '/demo', '/demo/other', '/changed', '/script-body', '/script-other', '/script-response', '/script-response-other', '/script-header'].includes(pathname) || req.headers['proxy-authorization'] || req.headers['x-whistle-tunnel-data']) {
+    if (!['/netverge-proof', '/demo', '/demo/other', '/changed', '/script-body', '/script-other', '/script-response', '/script-response-other', '/script-header', '/script-empty-response'].includes(pathname) || req.headers['proxy-authorization'] || req.headers['x-whistle-tunnel-data']) {
       res.writeHead(400).end();
+      return;
+    }
+    if (pathname === '/script-empty-response') {
+      const status=rawQuery==='204'?204:rawQuery==='205'?205:rawQuery==='304'?304:200;
+      const headers={'Content-Length':req.method==='HEAD'?'17':'0','ETag':'"empty-response"','X-Custom-Script':'origin'};
+      res.writeHead(status,headers);
+      res.end();
       return;
     }
     if (pathname === '/script-header') {
@@ -313,6 +320,30 @@ async function probeResponseScript(dir,port,enabled) {
     if (host===selected) assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
     else assert.equal(response.fingerprint,originLeaf.fingerprint256);
   }
+  for(const [host,method,target,status,change] of [
+    [selected,'HEAD','/script-empty-response',200,enabled],
+    [selected,'GET','/script-empty-response?204',204,enabled],
+    [selected,'GET','/script-empty-response?205',205,enabled],
+    [selected,'GET','/script-empty-response?304',304,enabled],
+    [selected,'GET','/script-empty-response?skip',200,false],
+    [bypass,'GET','/script-empty-response?204',204,false],
+  ]){
+    const ip=await fakeAddress(port,host);
+    const beforeExit=fs.readFileSync(exitLog,'utf8'),beforeOrigin=fs.readFileSync(originLog,'utf8');
+    const response=await dialTun(ip,host,443,host===selected?workerCA:originCA,20000,target,false,'',{method});
+    assert.match(response.response,new RegExp('^HTTP/1\\.[01] '+status+' '));
+    const split=response.raw.indexOf('\r\n\r\n');
+    assert.ok(split>=0);
+    assert.equal(response.raw.length,split+4,'empty response must not acquire a body');
+    const head=response.raw.subarray(0,split).toString('latin1');
+    assert.equal(head.match(/^x-custom-script:[ \t]*([^\r\n]+)/im)?.[1].trim(),change?'metadata-response':'origin');
+    assert.match(head,/^etag:[ \t]*"empty-response"/im);
+    assert.equal(fs.readFileSync(exitLog,'utf8'),beforeExit+host+':443\n','one original exit for empty response');
+    assert.ok([host,host+':443'].some(authority=>fs.readFileSync(originLog,'utf8')===beforeOrigin+method+' '+authority+target+'\n'),'one origin request for empty response');
+    if(host===selected)assert.notEqual(response.fingerprint,originLeaf.fingerprint256);
+    else assert.equal(response.fingerprint,originLeaf.fingerprint256);
+  }
+  console.log('PASS: body-less response header scripts '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit and TLS');
   console.log('PASS: response script '+(enabled?'authorized mutation':'unchanged fallback')+' with original exit, TLS, scope and framing');
 }
 

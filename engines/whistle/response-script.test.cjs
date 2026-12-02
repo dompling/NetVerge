@@ -144,3 +144,64 @@ test('response header-only patch keeps gzip bytes and validators; invalid patch 
     assert.equal(observed.headers.etag,'"old"');
   }
 });
+
+test('HEAD and empty status metadata scripts preserve framing and never expose or create body',async t=>{
+  const calls=[];
+  let mode='ok';
+  const bridge={async call(message){
+    calls.push(message);
+    if(message.op==='prepare_response'){
+      assert.equal(message.scope.bodyLen,null);
+      return mode==='denied'?null:{ticket:1,phase:'http-response',scriptName:'example:metadata',
+        requiresBody:mode==='wrong-scope',maxBodyBytes:1024,timeoutMs:1000,source:'$done()'};
+    }
+    if(message.op==='accept'){
+      if(mode==='revoked')throw Error('revoked');
+      return {body:message.body,headers:message.headers};
+    }
+    return {};
+  }};
+  const apply=createResponseScripts({bridge,execution:{busy:false},run:async input=>{
+    assert.ok(!Object.hasOwn(input.response,'body'));
+    assert.deepEqual(input.response.headers,{});
+    assert.deepEqual(input.request.headers,{});
+    if(mode==='timeout')return {ok:false,error:'timeout'};
+    return {ok:true,result:{headers:{'X-Custom-Demo':'new'},...(mode==='body'?{body:'bad'}:{})}};
+  }});
+  let status=200, extra={};
+  const server=http.createServer((req,res)=>{
+    installBodyRewrite(req,res,[{search:'x',value:'y'}],()=>{throw Error('literal rule on empty response');},
+      response=>apply(req,res,'api.example.test:443','/demo',()=>true,null,response));
+    const length=req.method==='HEAD'||status===304?17:0;
+    res.writeHead(status,{'Content-Length':String(length),ETag:'"old"','X-Custom-Demo':'old',...extra});
+    res.end();
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+  const call=method=>new Promise((resolve,reject)=>{
+    const req=http.request({host:'127.0.0.1',port:server.address().port,path:'/demo',method},res=>{
+      const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(chunks)}));res.on('error',reject);
+    });
+    req.on('error',reject);req.end();
+  });
+  for(const [method,code] of [['HEAD',200],['GET',204],['GET',205],['GET',304]]){
+    status=code;calls.length=0;
+    const observed=await call(method);
+    assert.equal(observed.status,code);
+    assert.equal(observed.body.length,0);
+    assert.equal(observed.headers['x-custom-demo'],'new');
+    assert.equal(observed.headers.etag,'"old"');
+    assert.equal(observed.headers['content-length'],method==='HEAD'||code===304?'17':'0');
+    assert.deepEqual(calls.map(m=>m.op),['prepare_response','accept']);
+  }
+  status=204;
+  for(mode of ['denied','revoked','timeout','wrong-scope','body']){
+    calls.length=0;
+    const observed=await call('GET');
+    assert.equal(observed.headers['x-custom-demo'],'old',mode);
+    assert.equal(observed.body.length,0);
+    if(mode==='body'||mode==='wrong-scope')assert.ok(!calls.some(m=>m.op==='accept'));
+  }
+  mode='ok';extra={Signature:'fixture'};calls.length=0;
+  assert.equal((await call('GET')).headers['x-custom-demo'],'old');
+  assert.equal(calls.length,0);
+});

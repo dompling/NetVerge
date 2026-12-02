@@ -149,8 +149,21 @@ function validateBodyRule(rule, validHost, allowWholeMatch = false) {
   return rule;
 }
 
+// Metadata-only lane: status/method guarantee no payload. Do not interpret
+// representation length on HEAD/304 as bytes to buffer or decode.
+function emptyResponseEligible(req,res,explicit,status) {
+  if (!['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method)) return false;
+  if (!(status===204 || status===205 || status===304 ||
+      (req.method==='HEAD' && status>=200 && status<=299 && status!==206))) return false;
+  if (['transfer-encoding','trailer','content-range','content-md5','digest','content-digest','repr-digest','signature','signature-input']
+      .some(name=>readHeader(explicit,name)!==undefined || res.hasHeader(name))) return false;
+  const length=getHeader(res,explicit,'content-length').trim();
+  if (status===204 || status===205) return length==='' || length==='0';
+  return length==='' || /^(?:0|[1-9]\d*)$/.test(length);
+}
+
 function installBodyRewrite(req, res, matched, onHit, script = null) {
-  if ((!matched.length && !script) || req.method === 'HEAD') return;
+  if ((!matched.length && !script) || (req.method === 'HEAD' && !script)) return;
   const rawWriteHead = res.writeHead;
   const rawFlushHeaders = res.flushHeaders;
   const rawWrite = res.write;
@@ -165,6 +178,7 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
   let total = 0;
   const chunks = [];
   let scriptEligible = false;
+  let metadataEligible = false;
   let ending = false;
   let bufferTimer;
   res.once('close', () => { clearTimeout(bufferTimer); chunks.length = 0; });
@@ -198,18 +212,20 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     const clRaw = getHeader(this, explicit, 'content-length').trim();
     const cl = clRaw ? Number(clRaw) : NaN;
     const parsedCharset = parseCharset(ct);
+    metadataEligible = Boolean(script) && emptyResponseEligible(req,this,explicit,code);
     // Fixed-length unsigned UTF-8 JSON/plain text 2xx, using the same
     // bounded single-encoding decoder as the existing literal rewrites.
     // Stacked/unknown encodings and identity-forbidden clients bypass scripts.
-    scriptEligible = Boolean(script) && code >= 200 && code <= 299 &&
+    scriptEligible = Boolean(script) && req.method !== 'HEAD' && code >= 200 && code <= 299 &&
       ![204,205,206].includes(code) && Boolean(ce) && permitsIdentity(req) &&
       /^(?:application\/(?:json|[a-z0-9.+-]+\+json)|text\/plain)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(ct) &&
       /^[1-9]\d{0,5}$/.test(clRaw) && cl <= MAX_BODY_BYTES &&
       !['transfer-encoding','trailer','content-range','content-md5','digest','content-digest','repr-digest','signature','signature-input']
         .some(name => getHeader(this, explicit, name));
-    if ((!matched.length && !scriptEligible) || (code >= 100 && code < 200) || code === 204 || code === 205 || code === 206 || code === 304 ||
+    if (!metadataEligible && ((!matched.length && !scriptEligible) || req.method === 'HEAD' ||
+        (code >= 100 && code < 200) || code === 204 || code === 205 || code === 206 || code === 304 ||
         STREAM_TYPES.test(ct) || (ct && !TEXT_TYPES.test(ct)) || !ce || !parsedCharset ||
-        (Number.isFinite(cl) && cl > MAX_BODY_BYTES)) {
+        (Number.isFinite(cl) && cl > MAX_BODY_BYTES))) {
       passthrough = true;
       return rawWriteHead.apply(this, arguments);
     }
@@ -221,7 +237,7 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     charset = parsedCharset;
     // Bound extra latency for script-only buffering. Existing body rules
     // retain their established timeout/stream behavior.
-    if (scriptEligible && !matched.length) bufferTimer = setTimeout(() => {
+    if (metadataEligible || (scriptEligible && !matched.length)) bufferTimer = setTimeout(() => {
       if (buffering && !this.destroyed) abandonToStream();
     }, 2000);
     return this;
@@ -238,9 +254,9 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     if (!buffering) return rawWrite.apply(this, arguments);
     if (chunk == null) return true;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof enc === 'string' ? enc : 'utf8');
-    if (total + buf.length > MAX_BODY_BYTES) {
+    if ((metadataEligible && buf.length) || total + buf.length > MAX_BODY_BYTES) {
       abandonToStream();
-      return rawWrite.call(this, buf, cb);
+      return typeof enc === 'function' ? rawWrite.call(this, buf, enc) : rawWrite.call(this, buf, cb);
     }
     chunks.push(buf);
     total += buf.length;
@@ -261,7 +277,7 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     }
     if (chunk != null) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof enc === 'string' ? enc : 'utf8');
-      if (total + buf.length > MAX_BODY_BYTES) {
+      if ((metadataEligible && buf.length) || total + buf.length > MAX_BODY_BYTES) {
         abandonToStream();
         return rawEnd.call(this, buf, cb);
       }
@@ -271,6 +287,24 @@ function installBodyRewrite(req, res, matched, onHit, script = null) {
     buffering = false;
     clearTimeout(bufferTimer);
     const rawBody = Buffer.concat(chunks.splice(0), total);
+    if (metadataEligible) {
+      // No payload is presented to the guest, nor can a guest create one.
+      // Do not run literal body rules or normalize representation headers.
+      ending = true;
+      const finishMetadata = result => {
+        if (this.destroyed || this.writableEnded) return this;
+        if (!this.headersSent) {
+          const patch = result?.body == null ? result?.headers : undefined;
+          flushHead(patchHeaders(this,savedExplicit,patch));
+        }
+        return typeof cb === 'function' ? rawEnd.call(this,cb) : rawEnd.call(this);
+      };
+      if (this.headersSent) return finishMetadata(null);
+      Promise.resolve().then(() => script({
+        status:savedStatus,connection:getHeader(this,savedExplicit,'connection')
+      })).then(finishMetadata,()=>finishMetadata(null)).catch(()=>this.destroy());
+      return this;
+    }
     let originalText, decodedBody;
     try {
       const decompressed = decompressBody(rawBody, encoding);

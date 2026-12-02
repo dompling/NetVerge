@@ -259,6 +259,12 @@ scripts:
       host: api.example.test
       regex: '^https://api\.example\.test/demo$'
     script: scripts/hook.js
+  - id: response-metadata
+    type: http-response
+    match:
+      host: api.example.test
+      path: /demo
+    script: scripts/hook.js
 "#)?;
         let hosts = vec!["api.example.test".to_owned()];
         let snap = WorkspaceSnapshot { generation: 1, uid: Some("prof-a".into()), root: Some(ws.clone()) };
@@ -336,6 +342,12 @@ scripts:
         let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-request")?
             .into_iter().next().context("expected metadata candidate")?;
         let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-request", candidate)?;
+        assert!(request_gate::accept(&mut grants, &ctx, ticket, &get, Some("forbidden".into())).is_err());
+        let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-response")?
+            .into_iter().next().context("expected response metadata candidate")?;
+        let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-response", candidate)?;
+        assert!(!ticket.requires_body());
+        assert_eq!(ticket.script_name(), "com.example.request:response-metadata");
         assert!(request_gate::accept(&mut grants, &ctx, ticket, &get, Some("forbidden".into())).is_err());
         let metadata = RequestScope { body_len: None, ..scope.clone() };
         let ticket = request_gate::prepare(&mut grants, &ctx, id, "metadata", metadata.clone())?;

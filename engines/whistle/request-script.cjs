@@ -230,8 +230,9 @@ function createRequestScripts({ bridge, run, strip, execution = {busy:false} }) 
 function createResponseScripts({bridge,run,execution}) {
   return async function apply(req,res,authority,pathname,isLive,routeSocket,response,matchUrl = scriptMatchUrl(authority,req.url,pathname)) {
     if (!bridge || execution.busy || !isLive() || res.destroyed) return null;
-    const size = Buffer.byteLength(response.body);
-    if (!size || size > MAX_BODY) return null;
+    const metadata = !Object.hasOwn(response,'body');
+    const size = metadata ? null : Buffer.byteLength(response.body);
+    if (!metadata && (!size || size > MAX_BODY)) return null;
     execution.busy = true;
     let ticket;
     const controller = new AbortController();
@@ -247,14 +248,16 @@ function createResponseScripts({bridge,run,execution}) {
       if (prepared == null) return null;
       ticket = prepared.ticket;
       if (!live() || !Number.isInteger(ticket) || prepared.phase !== 'http-response' ||
-          !prepared.requiresBody || size > prepared.maxBodyBytes || typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return null;
+          prepared.requiresBody !== !metadata || (!metadata && size > prepared.maxBodyBytes) ||
+          typeof prepared.source !== 'string' || typeof prepared.scriptName !== 'string') return null;
       const input = {source:prepared.source,scriptName:prepared.scriptName,phase:'http-response',timeoutMs:prepared.timeoutMs,
         request:{id:scriptRequestId(req),url:'https://'+authority.slice(0,-4)+pathname,method:req.method,headers:{}},
-        response:{status:response.status,headers:{'Content-Type':response.contentType,'Content-Length':String(size)},body:response.body},
+        response:metadata ? {status:response.status,headers:{}} :
+          {status:response.status,headers:{'Content-Type':response.contentType,'Content-Length':String(size)},body:response.body},
         ...(prepared.argument == null ? {} : {argument:prepared.argument})};
       const result = await run(input,{signal});
       const checked = checkedResult(result,prepared.maxBodyBytes,response.connection);
-      if (!live() || !checked) return null;
+      if (!live() || !checked || (metadata && checked.body !== null)) return null;
       const accepted = await acceptResult(bridge,ticket,checked);
       ticket = undefined;
       return live() && accepted ? {body:checked.body,headers:checked.headers} : null;

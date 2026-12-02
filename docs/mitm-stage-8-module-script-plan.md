@@ -439,6 +439,18 @@ approved rules on unapproved edits, and compiling active module rewrites to
   output, denial, timeout, revocation, query mismatch, bypass and one
   original TLS exit. Response metadata-only execution (including HEAD,
   204 and streaming) remains separate work.
+- 8.7f2c2: metadata-only response scripts on HEAD (2xx except 206),
+  204/205/304. Reuse the held response header/end path, without decoding
+  or presenting payload to the guest. Reject transfer encoding, trailers,
+  signatures, partial responses and unexpected body writes; a two-second
+  hold limit before end falls back to original streaming behavior. Native
+  accepts bodyLen=null only on this status/method lane, and runner/worker/
+  native reject all body output. Header patches preserve status, original
+  representation length, ETag and other unrelated fields. Terminal local
+  responses remain outside script execution. Test status scope, forbidden
+  body output, grant and revoke, signed response bypass, unchanged fallback,
+  and real Windows TLS HEAD/204/205/304 including original exit.
+  General streaming responses remain deferred; no asynchronous write queue.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,

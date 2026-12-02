@@ -75,6 +75,18 @@ fn validate_header_patch(headers: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
+fn response_scope_allowed(scope: &RequestScope, status: u16) -> bool {
+    if !matches!(scope.method.as_str(), "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") {
+        return false;
+    }
+    if scope.body_len.is_some() {
+        scope.method != "HEAD" && (200..=299).contains(&status) && !matches!(status, 204 | 205 | 206)
+    } else {
+        matches!(status, 204 | 205 | 304) ||
+            (scope.method == "HEAD" && (200..=299).contains(&status) && status != 206)
+    }
+}
+
 fn prepared_value(id: u32, prepared: &PreparedRequestScript) -> Value {
     json!({"ticket": id, "source": &prepared.source,
         "phase": prepared.phase(), "scriptName": prepared.script_name(), "argument": prepared.argument(), "timeoutMs": prepared.timeout_ms(),
@@ -136,16 +148,13 @@ impl Bridge {
                         (scope, "http-request")
                     }
                     Message::PrepareResponse { scope, status } => {
-                        ensure!(matches!(scope.method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")
-                            && (200..=299).contains(&status) && !matches!(status, 204 | 205 | 206),
-                            "unsupported response scope");
+                        ensure!(response_scope_allowed(&scope, status), "unsupported response scope");
                         (scope, "http-response")
                     }
                     _ => anyhow::bail!("invalid prepare message"),
                 };
                 ensure!(scope.host.len() <= 253 && scope.path.len() <= 4096
-                    && scope.body_len.is_none_or(|len| (1..=262_144).contains(&len))
-                    && (phase == "http-request" || scope.body_len.is_some()),
+                    && scope.body_len.is_none_or(|len| (1..=262_144).contains(&len)),
                     "unsupported body scope");
                 let candidates = request_gate::candidates(&mut grants, &ctx, &scope, phase)?;
                 if candidates.is_empty() {
@@ -247,6 +256,7 @@ mod tests {
             json!({"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"POST","bodyLen":3}}),
             json!({"op":"prepare_matched","scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":null}}),
             json!({"op":"prepare_response","status":200,"scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":3}}),
+            json!({"op":"prepare_response","status":304,"scope":{"host":"api.example.test","path":"/demo","method":"GET","bodyLen":null}}),
             json!({"op":"accept","ticket":1,"body":"new"}),
             json!({"op":"accept","ticket":1,"body":null}),
             json!({"op":"accept","ticket":1,"body":null,"headers":[["x-custom-demo","yes"]]}),
@@ -295,6 +305,19 @@ mod tests {
             assert!(validate_header_patch(&bad).is_err());
         }
         Ok(())
+    }
+    #[test]
+    fn response_metadata_scope_cannot_admit_payload_or_streaming_status() {
+        let scope = |method: &str, body_len| RequestScope {
+            host: "api.example.test".into(), path: "/demo".into(), method: method.into(), body_len,
+        };
+        for (method, status) in [("HEAD",200),("GET",204),("GET",205),("GET",304)] {
+            assert!(response_scope_allowed(&scope(method,None),status));
+            assert!(!response_scope_allowed(&scope(method,Some(1)),status));
+        }
+        for (method,status) in [("GET",200),("HEAD",206),("GET",101),("GET",302),("CONNECT",204)] {
+            assert!(!response_scope_allowed(&scope(method,None),status));
+        }
     }
     #[test]
     fn denies_unready_worker_and_closed_session() -> Result<()> {
