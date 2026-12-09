@@ -28,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -50,7 +53,20 @@ jobs:
           fi
 
       - name: Run Prettier check
+        id: formatting
         run: pnpm format:check
+
+      - name: Show the formatter patch for changed PR files
+        if: failure() && steps.formatting.outcome == 'failure' && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          pnpm format
+          mapfile -d "" -t changed < <(git diff --name-only --diff-filter=ACMR -z HEAD^1 HEAD -- 'src/**' 'engines/**' 'scripts/**' 'src-tauri/**')
+          if (( ${#changed[@]} )); then
+            echo 'NETVERGE_FORMAT_PATCH_BEGIN'
+            git -c core.quotePath=false diff --full-index --no-ext-diff --no-color -- "${changed[@]}"
+            echo 'NETVERGE_FORMAT_PATCH_END'
+          fi
 
       - name: Run ESLint
         run: pnpm lint
