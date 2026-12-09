@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
+const { isDeepStrictEqual } = require('node:util');
 const { fakeAddress } = require('../../whistle/windows-tun-lab.cjs');
 
 // JSON is accepted as YAML, but compact fixtures can exceed the native
@@ -136,7 +137,8 @@ async function verifyModuleApproval({
   await until('inspect captured local JSON response', () => automation(app, 'PreviewCaptured') === 'OK');
   await until('copy sanitized HAR from request details', () => automation(app, 'CopyHar') === 'OK');
   const exportedHar = automation(app, 'ReadExportClipboard');
-  const { entries } = JSON.parse(exportedHar).log;
+  const clipboardHar = JSON.parse(exportedHar);
+  const { entries } = clipboardHar.log;
   assert.equal(entries.length, 1, 'clipboard HAR must contain only the selected request');
   const [exported] = entries;
   assert.equal(exported.request.url, 'https://api.example.test/demo');
@@ -150,6 +152,23 @@ async function verifyModuleApproval({
   assert.ok(hasSingleResponseHeader('content-length', String(fs.statSync(assetFile).size)), 'clipboard HAR must retain the asset byte length');
   assert.ok(hasSingleResponseHeader('x-netverge-test', '[redacted]'), 'clipboard HAR must redact the custom response header');
   assert.ok(!/netverge-map-local-v2|origin-sensitive-secret|client-sensitive-secret/.test(exportedHar), 'HAR leaked response preview or credential');
+  const exportDir = fs.mkdtempSync(path.join(temp, 'har-export-'));
+  const chooseHarFile = async (action, file) => {
+    await until('open the HAR save dialog', () => automation(app, 'OpenHarSave') === 'DISPATCHED');
+    await until(action + ' in the native dialog', () => automation(app, action, undefined, file) === 'OK');
+  };
+  await chooseHarFile('CancelHarSave', path.join(exportDir, 'cancelled.har'));
+  await until('return to inspector without a save notice', () => automation(app, 'HarSaveCancelled') === 'OK');
+  assert.deepEqual(fs.readdirSync(exportDir), [], 'cancelling HAR export must leave the destination empty');
+
+  const savedPath = path.join(exportDir, 'selected.har');
+  await chooseHarFile('ConfirmHarSave', savedPath);
+  await until('desktop reports the HAR was saved', () => automation(app, 'HarSaveComplete') === 'OK');
+  assert.deepEqual(fs.readdirSync(exportDir), ['selected.har']);
+  const savedHar = JSON.parse(fs.readFileSync(savedPath, 'utf8'));
+  assert.ok(isDeepStrictEqual(savedHar, clipboardHar), 'saved HAR must match the sanitized clipboard document');
+  console.log('PASS: native HAR save cancelled without a file, then saved only the selected sanitized document');
+
   await until('copy sanitized cURL from request details', () => automation(app, 'CopyCurl') === 'OK');
   assert.equal(automation(app, 'ReadExportClipboard'), "curl.exe --disable --globoff --path-as-is --request 'GET' --url 'https://api.example.test/demo'");
   console.log('PASS: desktop copied sanitized HAR metadata and a Windows cURL template; response preview and credentials omitted');

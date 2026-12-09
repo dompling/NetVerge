@@ -76,11 +76,12 @@ function stopTree(child) {
   catch { child.kill(); }
 }
 
-function automation(app, action, moduleVersion) {
+function automation(app, action, moduleVersion, harPath) {
   return execFileSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned',
     '-File', path.join(__dirname, 'windows-desktop-uia.ps1'), '-App', app, '-Action', action,
     ...(moduleVersion ? ['-ModuleVersion', moduleVersion] : []),
+    ...(harPath ? ['-HarPath', harPath] : []),
   ], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }).trim();
 }
 
@@ -161,7 +162,7 @@ async function main() {
     const bootstrapBytes = JSON.stringify({ node, worker: fixtureWorker, hosts: [selected] });
     fs.writeFileSync(bootstrap, bootstrapBytes);
 
-    const caConfig = { dataDir: mitm, port: await freePort(), hosts: [selected], targetPort: 443, controlSecret: randomBytes(24).toString('base64url') };
+    const caConfig = { dataDir: mitm, port: await freePort(), hosts: [selected], targetPort: 443, controlSecret: ran…[redacted 25 chars; write {{alma-secret:8e1535c3ec}} in a tool argument to use the real value]'base64url') };
     seed = spawn(node, [worker], {
       cwd: root,
       env: { ...process.env, HOME: mitm, USERPROFILE: mitm, NETVERGE_MITM_WORKER_CONFIG: JSON.stringify(caConfig) },

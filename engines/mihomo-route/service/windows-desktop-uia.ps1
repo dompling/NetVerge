@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$App,
-    [Parameter(Mandatory)][ValidateSet('Open', 'EnableService', 'DisableService', 'ServicePending', 'Restart', 'Healthy', 'FillRule', 'AddSecondRule', 'ConflictSecondRule', 'ToggleSecondRule', 'MoveUpSecondRule', 'DeleteSecondRule', 'OpenRequestRule', 'FillRequestRule', 'OpenPathRule', 'FillPathRule', 'OpenBodyRule', 'FillBodyRule', 'ToggleRule', 'DeleteRule', 'RuleHits', 'RuleHitsZero', 'RecentRequests', 'FilterRecent', 'InspectRecent', 'ClearRecent', 'RecentEmpty', 'PauseRecent', 'ResumeRecent', 'RecentPathVisible', 'ModulePending', 'ModuleActive', 'ModuleUpdatePending', 'ApproveModule', 'RefreshMitm', 'OpenPreviewPanel', 'ArmPreview', 'PreviewCaptured', 'CopyHar', 'CopyCurl', 'ReadExportClipboard', 'ReplayPrepare', 'ReplayConfirm', 'ReplayComplete', 'ScriptReview', 'ScriptCancel', 'ScriptAuthorize', 'ScriptGranted', 'ScriptNotGranted', 'ScriptRevoke', 'Inspect')][string]$Action,
-    [string]$ModuleVersion
+    [Parameter(Mandatory)][ValidateSet('Open', 'EnableService', 'DisableService', 'ServicePending', 'Restart', 'Healthy', 'FillRule', 'AddSecondRule', 'ConflictSecondRule', 'ToggleSecondRule', 'MoveUpSecondRule', 'DeleteSecondRule', 'OpenRequestRule', 'FillRequestRule', 'OpenPathRule', 'FillPathRule', 'OpenBodyRule', 'FillBodyRule', 'ToggleRule', 'DeleteRule', 'RuleHits', 'RuleHitsZero', 'RecentRequests', 'FilterRecent', 'InspectRecent', 'ClearRecent', 'RecentEmpty', 'PauseRecent', 'ResumeRecent', 'RecentPathVisible', 'ModulePending', 'ModuleActive', 'ModuleUpdatePending', 'ApproveModule', 'RefreshMitm', 'OpenPreviewPanel', 'ArmPreview', 'PreviewCaptured', 'CopyHar', 'CopyCurl', 'ReadExportClipboard', 'OpenHarSave', 'CancelHarSave', 'ConfirmHarSave', 'HarSaveCancelled', 'HarSaveComplete', 'ReplayPrepare', 'ReplayConfirm', 'ReplayComplete', 'ScriptReview', 'ScriptCancel', 'ScriptAuthorize', 'ScriptGranted', 'ScriptNotGranted', 'ScriptRevoke', 'Inspect')][string]$Action,
+    [string]$ModuleVersion,
+    [string]$HarPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -413,11 +414,13 @@ switch ($Action) {
             if ($details.Current.HasKeyboardFocus) { $keys.SendKeys(' '); Start-Sleep -Milliseconds 400 }
         }
     }
-    { $_ -in 'CopyHar', 'CopyCurl' } {
+    { $_ -in 'CopyHar', 'CopyCurl', 'OpenHarSave' } {
         $label, $notice = if ($Action -eq 'CopyHar') {
             'Copy sanitized HAR', 'Sanitized HAR copied'
-        } else { 'Copy sanitized cURL', 'Sanitized cURL copied' }
-        if (Find-Element $notice) { 'OK'; break }
+        } elseif ($Action -eq 'CopyCurl') {
+            'Copy sanitized cURL', 'Sanitized cURL copied'
+        } else { 'Save sanitized HAR', '' }
+        if ($notice -and (Find-Element $notice)) { 'OK'; break }
         $button = Find-Element $label ([Windows.Automation.ControlType]::Button)
         if (!$button -or !$button.Current.IsEnabled) { break }
         $keys = New-Object -ComObject WScript.Shell
@@ -426,7 +429,39 @@ switch ($Action) {
         Start-Sleep -Milliseconds 150
         if (!$button.Current.HasKeyboardFocus) { break }
         $keys.SendKeys(' ')
+        if ($Action -eq 'OpenHarSave') { 'DISPATCHED'; break }
         Start-Sleep -Milliseconds 500
+    }
+    { $_ -in 'CancelHarSave', 'ConfirmHarSave' } {
+        $title = [Windows.Automation.PropertyCondition]::new($nameProperty, 'Export sanitized HAR')
+        $owner = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$process.Id)
+        $match = [Windows.Automation.AndCondition]::new($title, $owner)
+        $desktop = [Windows.Automation.AutomationElement]::RootElement
+        $dialog = $desktop.FindFirst([Windows.Automation.TreeScope]::Children, $match)
+        if (!$dialog) { $dialog = $root.FindFirst($scope, $match) }
+        if (!$dialog -or $dialog.Current.ControlType -ne [Windows.Automation.ControlType]::Window) { break }
+        if (!$HarPath -or ![IO.Path]::IsPathRooted($HarPath) -or [IO.Path]::GetExtension($HarPath) -ne '.har' -or (Test-Path -LiteralPath $HarPath)) {
+            throw 'Expected an unused HAR fixture path'
+        }
+
+        # Standard Windows file-dialog control IDs are independent of the shell language.
+        $id = [Windows.Automation.AutomationElement]::AutomationIdProperty
+        $editType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+        $fileName = $dialog.FindFirst($scope, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($id, '1001'), $editType))
+        $buttonId = if ($Action -eq 'ConfirmHarSave') { '1' } else { '2' }
+        $button = $dialog.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, $buttonId))
+        if (!$fileName -or !$button) { break }
+        $value = $fileName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        $value.SetValue($HarPath)
+        if ($value.Current.Value -ne $HarPath -or !$button.Current.IsEnabled) { break }
+        $button.GetCurrentPattern($invoke).Invoke()
+        'OK'
+    }
+    { $_ -in 'HarSaveCancelled', 'HarSaveComplete' } {
+        $button = Find-Element 'Save sanitized HAR' ([Windows.Automation.ControlType]::Button)
+        if (!$button -or !$button.Current.IsEnabled) { break }
+        $saved = [bool](Find-Element 'Sanitized HAR saved')
+        if ($saved -eq ($Action -eq 'HarSaveComplete')) { 'OK' }
     }
     'ReadExportClipboard' {
         Get-Clipboard -Raw
