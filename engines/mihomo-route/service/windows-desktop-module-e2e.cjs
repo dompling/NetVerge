@@ -136,11 +136,19 @@ async function verifyModuleApproval({
   await until('inspect captured local JSON response', () => automation(app, 'PreviewCaptured') === 'OK');
   await until('copy sanitized HAR from request details', () => automation(app, 'CopyHar') === 'OK');
   const exportedHar = automation(app, 'ReadExportClipboard');
-  const exported = JSON.parse(exportedHar).log.entries[0];
+  const { entries } = JSON.parse(exportedHar).log;
+  assert.equal(entries.length, 1, 'clipboard HAR must contain only the selected request');
+  const [exported] = entries;
   assert.equal(exported.request.url, 'https://api.example.test/demo');
   assert.equal(exported.response.status, 201);
   assert.equal(exported._netverge.localResponse, true);
-  assert.equal(exported.response.content.text, undefined);
+  assert.ok(!Object.hasOwn(exported.response.content, 'text'), 'clipboard HAR must omit the response body');
+  const hasSingleResponseHeader = (name, value) => {
+    const matches = exported.response.headers.filter(header => header.name.toLowerCase() === name);
+    return matches.length === 1 && matches[0].value === value;
+  };
+  assert.ok(hasSingleResponseHeader('content-length', String(fs.statSync(assetFile).size)), 'clipboard HAR must retain the asset byte length');
+  assert.ok(hasSingleResponseHeader('x-netverge-test', '[redacted]'), 'clipboard HAR must redact the custom response header');
   assert.ok(!/netverge-map-local-v2|origin-sensitive-secret|client-sensitive-secret/.test(exportedHar), 'HAR leaked response preview or credential');
   await until('copy sanitized cURL from request details', () => automation(app, 'CopyCurl') === 'OK');
   assert.equal(automation(app, 'ReadExportClipboard'), "curl.exe --disable --globoff --path-as-is --request 'GET' --url 'https://api.example.test/demo'");
