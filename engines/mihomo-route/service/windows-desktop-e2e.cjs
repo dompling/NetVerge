@@ -162,7 +162,7 @@ async function main() {
     const bootstrapBytes = JSON.stringify({ node, worker: fixtureWorker, hosts: [selected] });
     fs.writeFileSync(bootstrap, bootstrapBytes);
 
-    const caConfig = { dataDir: mitm, port: await freePort(), hosts: [selected], targetPort: 443, controlSecret: ran…[redacted 25 chars; write {{alma-secret:8e1535c3ec}} in a tool argument to use the real value]'base64url') };
+    const caConfig = { dataDir: mitm, port: await freePort(), hosts: [selected], targetPort: 443, controlSecret: randomBytes(24).toString('base64url') };
     seed = spawn(node, [worker], {
       cwd: root,
       env: { ...process.env, HOME: mitm, USERPROFILE: mitm, NETVERGE_MITM_WORKER_CONFIG: JSON.stringify(caConfig) },
