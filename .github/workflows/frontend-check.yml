@@ -68,6 +68,50 @@ jobs:
             echo 'NETVERGE_FORMAT_PATCH_END'
           fi
 
+      - name: Emit formatter positions for ambiguous log hunks
+        if: failure() && steps.formatting.outcome == 'failure' && github.repository == 'dompling/NetVerge' && github.event.pull_request.number == 2
+        shell: bash
+        run: |
+          cargo +stable fmt --manifest-path ./src-tauri/Cargo.toml --all
+          python3 - <<'PY'
+          from difflib import SequenceMatcher
+          from itertools import accumulate
+          from pathlib import Path
+          import hashlib, json, re, subprocess
+          paths = (
+              "engines/whistle/mitm-lab.cjs",
+              "src/components/mitm/recent-request-export.test.ts",
+              "src-tauri/src/core/mitm/module_manager/subscription/transport.rs",
+              "src-tauri/src/core/mitm/route_runtime.rs",
+          )
+          def digest(b):
+              return hashlib.sha1(f"blob {len(b)}\0".encode() + b).hexdigest()
+          for path in paths:
+              old = subprocess.check_output(["git", "show", "HEAD:" + path])
+              new = Path(path).read_bytes()
+              a, b = [re.findall(rb"[a-zA-Z0-9_]+|\s+|.", v, re.S) for v in (old, new)]
+              offsets = list(accumulate(map(len, a), initial=0))
+              first = {v: offsets[i] for i, v in enumerate(a)}
+              ops = []
+              def copy(pos, n):
+                  if not n: return
+                  if ops and ops[-1][0] >= 0 and sum(ops[-1]) == pos: ops[-1][1] += n
+                  else: ops.append([pos, n])
+              for op, i, j, k, l in SequenceMatcher(None, a, b).get_opcodes():
+                  if op == "equal":
+                      copy(offsets[i], offsets[j] - offsets[i]); continue
+                  for token in b[k:l]:
+                      if token in first: copy(first[token], len(token))
+                      elif re.fullmatch(rb"[\r\n\t ,;'\"()]+", token):
+                          ops.extend([-1, c] for c in token)
+                      else: raise ValueError("Formatter introduced a non-formatting token in " + path)
+              assert b"".join(old[i:i+n] if i >= 0 else bytes([n]) for i, n in ops) == new
+              print("NVFMT_HEADER", path, digest(old), digest(new), len(new), len(ops))
+              for i in range(0, len(ops), 80):
+                  print("NVFMT_POSITIONS", i, json.dumps(ops[i:i+80], separators=(",", ":")))
+              print("NVFMT_END", path)
+          PY
+
       - name: Run ESLint
         run: pnpm lint
 
