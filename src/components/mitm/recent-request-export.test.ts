@@ -35,6 +35,8 @@ describe('sanitized inspector export', () => {
     expect(entry.response.status).toBe(201)
     expect(entry.response.content.text).toBeUndefined()
     expect(entry.response.headers).toContainEqual({ name: 'content-type', value: 'application/json; charset=utf-8' })
+    expect(entry.response.headers).toContainEqual({ name: 'content-length', value: '42' })
+    expect(entry.response.content.mimeType).toBe('application/json; charset=utf-8')
     expect(entry.startedDateTime).toBe('2026-11-27T00:00:00.950Z')
     expect(entry.time).toBe(50)
     expect(entry._netverge.localResponse).toBe(true)
@@ -57,7 +59,11 @@ describe('sanitized inspector export', () => {
       ['content-length', '12secret'],
     ] })
     expect(text).not.toContain('secret')
-    expect(JSON.parse(text).log.entries[0].response.headers.every((h: { value: string }) => h.value === '[redacted]')).toBe(true)
+    const { response } = JSON.parse(text).log.entries[0]
+    expect(response.headers).toHaveLength(2)
+    expect(response.headers).toContainEqual({ name: 'content-type', value: '[redacted]' })
+    expect(response.headers).toContainEqual({ name: 'content-length', value: '[redacted]' })
+    expect(response.content.mimeType).toBe('')
   })
 
   it('generates shell-specific quoted templates without request or response data', () => {
