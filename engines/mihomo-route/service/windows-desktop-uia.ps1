@@ -35,6 +35,16 @@ function Read-EditValue([string]$Label) {
     return $pattern.Current.Value
 }
 
+function Find-HarSaveDialog {
+    $title = [Windows.Automation.PropertyCondition]::new($nameProperty, 'Export sanitized HAR')
+    $owner = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$process.Id)
+    $match = [Windows.Automation.AndCondition]::new($title, $owner)
+    $desktop = [Windows.Automation.AutomationElement]::RootElement
+    $dialog = $desktop.FindFirst([Windows.Automation.TreeScope]::Children, $match)
+    if (!$dialog) { $dialog = $root.FindFirst($scope, $match) }
+    if ($dialog -and $dialog.Current.ControlType -eq [Windows.Automation.ControlType]::Window) { return $dialog }
+}
+
 switch ($Action) {
     'Open' {
         if (Find-Element 'Windows MITM service mode') { 'OK'; break }
@@ -433,31 +443,67 @@ switch ($Action) {
         Start-Sleep -Milliseconds 500
     }
     { $_ -in 'CancelHarSave', 'ConfirmHarSave' } {
-        $title = [Windows.Automation.PropertyCondition]::new($nameProperty, 'Export sanitized HAR')
-        $owner = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$process.Id)
-        $match = [Windows.Automation.AndCondition]::new($title, $owner)
-        $desktop = [Windows.Automation.AutomationElement]::RootElement
-        $dialog = $desktop.FindFirst([Windows.Automation.TreeScope]::Children, $match)
-        if (!$dialog) { $dialog = $root.FindFirst($scope, $match) }
-        if (!$dialog -or $dialog.Current.ControlType -ne [Windows.Automation.ControlType]::Window) { break }
+        $dialog = Find-HarSaveDialog
+        if (!$dialog) { break }
         if (!$HarPath -or ![IO.Path]::IsPathRooted($HarPath) -or [IO.Path]::GetExtension($HarPath) -ne '.har' -or (Test-Path -LiteralPath $HarPath)) {
             throw 'Expected an unused HAR fixture path'
         }
 
-        # Standard Windows file-dialog control IDs are independent of the shell language.
-        $id = [Windows.Automation.AutomationElement]::AutomationIdProperty
-        $editType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
-        $fileName = $dialog.FindFirst($scope, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($id, '1001'), $editType))
-        $buttonId = if ($Action -eq 'ConfirmHarSave') { '1' } else { '2' }
-        $button = $dialog.FindFirst($scope, [Windows.Automation.PropertyCondition]::new($id, $buttonId))
-        if (!$fileName -or !$button) { break }
-        $value = $fileName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-        $value.SetValue($HarPath)
-        if ($value.Current.Value -ne $HarPath -or !$button.Current.IsEnabled) { break }
-        $button.GetCurrentPattern($invoke).Invoke()
+        # The hosted runner exposes the common dialog's native Edit and Buttons as UIA Panes.
+        # Use their HWNDs within this process- and title-matched dialog, never desktop-wide input.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class HarSaveDialog {
+    private delegate bool Visitor(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, Visitor visit, IntPtr data);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr SetText(IntPtr hwnd, uint msg, IntPtr count, string value);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr GetText(IntPtr hwnd, uint msg, IntPtr count, StringBuilder value);
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+
+    private static IntPtr Control(IntPtr dialog, int id, string kind) {
+        IntPtr result = IntPtr.Zero;
+        int count = 0;
+        EnumChildWindows(dialog, delegate(IntPtr hwnd, IntPtr unused) {
+            if (GetDlgCtrlID(hwnd) != id || !IsWindowVisible(hwnd)) return true;
+            var name = new StringBuilder(64);
+            GetClassName(hwnd, name, name.Capacity);
+            if (String.Equals(name.ToString(), kind, StringComparison.OrdinalIgnoreCase)) { result = hwnd; count++; }
+            return true;
+        }, IntPtr.Zero);
+        if (count != 1 || !IsWindowEnabled(result))
+            throw new InvalidOperationException("HAR dialog: expected one enabled " + kind + " (ID " + id + "); visible matches: " + count);
+        return result;
+    }
+
+    public static void Choose(IntPtr dialog, string path, int buttonId) {
+        if (dialog == IntPtr.Zero) throw new InvalidOperationException("HAR dialog has no native handle");
+        var field = Control(dialog, 1001, "Edit");
+        if (SetText(field, 0x000C /* WM_SETTEXT */, IntPtr.Zero, path) == IntPtr.Zero)
+            throw new InvalidOperationException("HAR dialog rejected the file name");
+        var actual = new StringBuilder(path.Length + 2);
+        GetText(field, 0x000D /* WM_GETTEXT */, (IntPtr)actual.Capacity, actual);
+        if (actual.ToString() != path) throw new InvalidOperationException("HAR dialog file name did not match the requested path");
+        var button = Control(dialog, buttonId, "Button");
+        if (!PostMessageW(button, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero))
+            throw new InvalidOperationException("HAR dialog did not accept the button click");
+    }
+}
+'@
+        $buttonId = if ($Action -eq 'ConfirmHarSave') { 1 } else { 2 }
+        [HarSaveDialog]::Choose([IntPtr]$dialog.Current.NativeWindowHandle, $HarPath, $buttonId)
         'OK'
     }
     { $_ -in 'HarSaveCancelled', 'HarSaveComplete' } {
+        if (Find-HarSaveDialog) { break }
         $button = Find-Element 'Save sanitized HAR' ([Windows.Automation.ControlType]::Button)
         if (!$button -or !$button.Current.IsEnabled) { break }
         $saved = [bool](Find-Element 'Sanitized HAR saved')
