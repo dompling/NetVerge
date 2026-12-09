@@ -183,14 +183,14 @@ pub fn run() -> std::process::ExitCode {
     let context = {
         let context = desktop_context();
         let preflight = std::env::args_os().any(|arg| arg == "--verify-test-package-isolation");
-        if let Err(error) = windows_package::check(&context.config().identifier, preflight) {
-            eprintln!("{error}");
-            return std::process::ExitCode::FAILURE;
+        match windows_package::check(&context.config().identifier, preflight) {
+            Ok(None) => context,
+            Ok(Some(code)) => return std::process::ExitCode::from(code),
+            Err(error) => {
+                eprintln!("{error}");
+                return std::process::ExitCode::FAILURE;
+            }
         }
-        if preflight {
-            return std::process::ExitCode::SUCCESS;
-        }
-        context
     };
 
     // Runs before the singleton check, which is the first thing to open a file in that directory.

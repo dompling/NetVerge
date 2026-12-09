@@ -277,6 +277,19 @@ jobs:
           $desktop = Join-Path $env:GITHUB_WORKSPACE 'target/x86_64-pc-windows-msvc/release/clash-verge.exe'
           & "$scripts/package-windows-mitm.ps1" -SourceRoot $env:GITHUB_WORKSPACE -Components $components -Desktop $desktop -Archive $archive
           & "$scripts/test-windows-package.ps1" -Archive $archive -PreviousCore "$components/previous-core.exe"
+      - name: Confirm ordinary release EXE refuses test preflight without starting a service
+        shell: pwsh
+        run: |
+          # The test ZIP is already assembled and verified; this ordinary build is never packaged.
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
+          cargo build --locked --release -p clash-verge --bin clash-verge --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path 'target/x86_64-pc-windows-msvc/release/clash-verge.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--verify-test-package-isolation' -PassThru
+          if (!$p.WaitForExit(15000)) { $p.Kill(); throw 'Ordinary desktop entered startup during test preflight' }
+          if ($p.ExitCode -ne 78) { throw "Ordinary desktop did not report its verified non-test identity: $($p.ExitCode)" }
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
+          Write-Host 'PASS: ordinary release EXE verified its product identity and refused test preflight'
       - uses: actions/upload-artifact@v7
         with:
           path: NetVerge-MITM-Test-Windows-x64-*.zip
@@ -317,4 +330,7 @@ jobs:
             $package = Join-Path $env:RUNNER_TEMP 'netverge-rewrite-editor'
             Expand-Archive -LiteralPath $zip.FullName -DestinationPath $package
           }
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
           node engines/mihomo-route/service/windows-desktop-e2e.cjs $package ${{ matrix.scenario }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'

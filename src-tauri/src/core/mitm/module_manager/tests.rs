@@ -1,5 +1,5 @@
-use super::*;
 use super::script_authorization::request_gate::{self, Context as GateContext, RequestScope};
+use super::*;
 
 #[test]
 fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Result<()> {
@@ -279,7 +279,7 @@ scripts:
         let authorize = |grants: &mut ScriptAuthorizations| grants.authorize(&snap, &review()?, id, &digest);
         assert!(prepare(&mut grants).is_err());
         authorize(&mut grants)?;
-        verify_body_candidates(&mut grants, &ctx, &scope, source, authorize)?;
+        verify_body_candidates(&mut grants, &ctx, &scope, id, source, authorize)?;
 
         // An identical revision with newly granted consent cannot revive a
         // result prepared before revocation (ABA).
@@ -414,7 +414,11 @@ fn verify_consent_scope(
     assert!(!view.modules[0].script_authorized);
     assert_eq!(view.modules[0].scripts[0].source_sha256, digest);
     assert!(grants.authorize(snap, view, id, "stale").is_err());
-    assert!(grants.authorize(snap, without_hosts, id, &first.content_sha256).is_err());
+    assert!(
+        grants
+            .authorize(snap, without_hosts, id, &first.content_sha256)
+            .is_err()
+    );
     grants.authorize(snap, view, id, &first.content_sha256)?;
     grants.apply(snap, view);
     assert!(view.modules[0].script_authorized);
@@ -447,6 +451,7 @@ fn verify_body_candidates(
     grants: &mut ScriptAuthorizations,
     ctx: &GateContext<'_>,
     scope: &RequestScope,
+    id: &str,
     source: &str,
     authorize: impl Fn(&mut ScriptAuthorizations) -> Result<()>,
 ) -> Result<()> {
@@ -455,8 +460,7 @@ fn verify_body_candidates(
     assert_eq!(candidates[0].regex(), Some(r"^https://api\.example\.test/demo\?go=1$"));
     assert!(candidates[1].regex().is_none());
     let candidate = candidates.into_iter().next().context("regex candidate")?;
-    let regex_ticket =
-        request_gate::prepare_candidate(grants, ctx, scope.clone(), "http-request", candidate)?;
+    let regex_ticket = request_gate::prepare_candidate(grants, ctx, scope.clone(), "http-request", candidate)?;
     assert_eq!(
         request_gate::accept(grants, ctx, regex_ticket, scope, Some("regex".into()))?,
         Some("regex".into())

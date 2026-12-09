@@ -10,6 +10,7 @@ $previous = Join-Path $root 'previous'
 $coreRelative = 'service/netverge-mihomo-service.exe'
 $installed = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) "clash-verge-service-dev/cores/netverge-mihomo-service.exe"
 $developmentService = 'clash_verge_service_dev'
+& (Join-Path $PSScriptRoot 'assert-product-namespace-unused.ps1')
 
 if ((Get-Service -Name $developmentService -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $installed)) {
     throw 'The package test requires a clean development service installation.'
@@ -20,6 +21,7 @@ function Get-Digest([string]$File) {
 }
 
 function Assert-Installed([string]$Digest) {
+    & (Join-Path $PSScriptRoot 'assert-product-namespace-unused.ps1')
     if ((Get-Service -Name $developmentService).Status -ne 'Running' -or (Get-Digest $installed) -ne $Digest) {
         throw 'The running development service has the wrong approved core.'
     }
@@ -108,6 +110,7 @@ try {
         if ((Get-Service -Name $developmentService -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $installed)) {
             throw 'The package uninstaller left the development service or approved core behind.'
         }
+        & (Join-Path $PSScriptRoot 'assert-product-namespace-unused.ps1')
         Write-Host 'PASS: extracted Windows package uninstalled the development service and approved core'
     } finally {
         Remove-Item -LiteralPath $root -Force -Recurse
