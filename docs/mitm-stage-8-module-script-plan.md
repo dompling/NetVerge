@@ -458,6 +458,16 @@ approved rules on unapproved edits, and compiling active module rewrites to
   production parser or skip any script acceptance assertions.
 - 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
   adapters only after native semantics are stable.
+  - 8.8a (Windows development build): Profile Modules → Preview subscription fetches
+    one explicitly entered public HTTPS native manifest (direct connection, no
+    redirects, 15 s total, 64 KiB). It compares rule and script definitions with the
+    active profile's stored approval, not an unapproved edit on disk. The manifest
+    hash covers only the fetched bytes; the approved module digest covers its reviewed
+    assets too. Map Local files and script sources are listed but not fetched or
+    executed. Preview, refresh, failure and dismissal do not install files or change
+    approvals, active rules, proposed hostnames or script consent.
+  - Applying a reviewed remote revision, retaining it for rollback, and foreign-format
+    imports are not part of the read-only preview.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,
   packaging/rollback, stress and safety tests. macOS follows as Stage 9.
 

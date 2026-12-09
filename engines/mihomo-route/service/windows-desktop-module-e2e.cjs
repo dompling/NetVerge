@@ -37,9 +37,67 @@ function writeModuleManifest(file, selected, version, changes) {
   });
 }
 
+async function verifyReadOnlySubscription({ app, manifest, mitm, until, automation }) {
+  const { createHash } = require('node:crypto');
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const revision = process.env.GITHUB_SHA;
+  const repo = process.env.GITHUB_REPOSITORY;
+  assert.match(revision, /^[0-9a-f]{40}$/);
+  assert.match(repo, /^[\w.-]+\/[\w.-]+$/);
+  const fixture = 'engines/mihomo-route/service/fixtures/subscription-preview.yaml';
+  const source = 'https://raw.githubusercontent.com/' + repo + '/' + revision + '/' + fixture;
+  const manifestSha = digest(execFileSync('git', ['show', revision + ':' + fixture]));
+  const approved = JSON.parse(fs.readFileSync(path.join(mitm, 'module-approvals', 'desktop-fixture.json'), 'utf8'))
+    .modules['com.example.desktop-approval'].approved_sha256;
+  assert.match(approved, /^[0-9a-f]{64}$/);
+  const snapshot = node => {
+    if (!fs.existsSync(node)) return null;
+    if (fs.statSync(node).isFile()) return digest(fs.readFileSync(node));
+    return Object.fromEntries(fs.readdirSync(node).sort().map(name => [name, snapshot(path.join(node, name))]));
+  };
+  const state = () => [
+    snapshot(path.resolve(path.dirname(manifest), '../..')),
+    snapshot(path.join(mitm, 'module-approvals')),
+    snapshot(path.join(mitm, 'approved-blobs')),
+    snapshot(path.join(mitm, 'compiled-module-rules.json')),
+  ];
+  const before = state();
+  assert.ok(before[3], 'expected an active compiled module');
+  await until('open read-only subscription dialog', () => automation(app, 'OpenSubscription') === 'OK');
+  assert.deepEqual(state(), before);
+  const submit = url => until('submit explicit manifest URL', () =>
+    automation(app, 'FetchSubscription', undefined, undefined, url) === 'DISPATCHED');
+  const read = () => JSON.parse(automation(app, 'ReadSubscription') || '[]');
+  await submit(source);
+  const names = await until('display remote revision and approved baseline', () => {
+    const items = read();
+    return items.includes('Manifest SHA256: ' + manifestSha) && items;
+  });
+  assert.ok(names.includes('Approved module SHA256: ' + approved));
+  assert.deepEqual([...new Set(names.filter(s => /^(Added|Removed|Changed): /.test(s)))].sort(), [
+    'Added: local-response/preview-asset',
+    'Added: script/preview-note',
+    'Changed: response-header/res-init',
+  ]);
+  for (const asset of ['assets/subscription-preview.json', 'scripts/subscription-preview.js']) {
+    assert.ok(names.includes('Not downloaded: ' + asset));
+  }
+  assert.deepEqual(state(), before, 'successful preview changed profile or approvals');
+  await submit(source.replace(/\.yaml$/, '-absent.yaml'));
+  const failed = await until('report missing subscription without retaining stale diff', () => {
+    const items = read();
+    return items.includes('Subscription source returned HTTP 404') && items;
+  });
+  assert.ok(!failed.some(s => s.startsWith('Manifest SHA256: ')));
+  await until('dismiss subscription preview', () => automation(app, 'CloseSubscription') === 'OK');
+  await until('local edit remains pending', () => automation(app, 'ModuleUpdatePending', '1.1') === 'OK');
+  assert.deepEqual(state(), before, 'failed or dismissed preview changed profile or approvals');
+}
+
 async function verifyModuleApproval({
   app,
   manifest,
+  mitm,
   netFixture,
   temp,
   dnsPort,
@@ -77,7 +135,9 @@ async function verifyModuleApproval({
   writeModuleManifest(manifest, selected, '1.1', updatedActions);
   await until('refresh module list after a manifest edit', () => automation(app, 'RefreshMitm') === 'OK');
   await until('updated module awaiting approval', () => automation(app, 'ModuleUpdatePending', '1.1') === 'OK');
+  if (advancedModule) await verifyReadOnlySubscription({ app, manifest, mitm, until, automation });
   probe(advancedModule ? 'module-pending' : 'on');
+  if (advancedModule) console.log('PASS: HTTPS subscription preview showed the approved-baseline diff, left assets unverified and preserved active bytes and TLS behavior after refresh failure and dismissal');
   await until('click Approve for updated module', () => automation(app, 'ApproveModule', '1.1') === 'OK');
   await until('updated module is active', () => automation(app, 'ModuleActive', '1.1') === 'OK');
   await sleep(1200);

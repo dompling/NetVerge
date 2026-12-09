@@ -23,6 +23,7 @@ import {
   setMitmScriptAuthorization,
 } from '@/services/cmds'
 
+import { ModuleSubscriptionPreviewButton } from './module-subscription-preview'
 import { errorDetail } from './rewrite-rule-model'
 
 export const MITM_MODULES_KEY = 'mitm-profile-modules'
@@ -44,7 +45,7 @@ export function ModuleListCard() {
     shouldRetryOnError: false,
   })
 
-  if (!data || (!data.modules.length && !data.diagnostics.length)) {
+  if (!data || (!data.profileUid && !data.modules.length && !data.diagnostics.length)) {
     return null
   }
 
@@ -94,9 +95,10 @@ export function ModuleListCard() {
   return (
     <Card variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1.5}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          Profile Modules
-        </Typography>
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>Profile Modules</Typography>
+          {data.profileUid && <ModuleSubscriptionPreviewButton key={data.profileUid} profileUid={data.profileUid} />}
+        </Stack>
         {actionError && <Alert severity="error">{actionError}</Alert>}
         {data.diagnostics.map((diag) => (
           <Alert

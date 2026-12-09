@@ -516,6 +516,7 @@ export const saveMitmConfig = commands.saveMitmConfig
 export const getMitmRecentRequests = commands.getMitmRecentRequests
 export const getMitmRewriteDiagnostics = commands.getMitmRewriteDiagnostics
 export const getMitmProfileModules = commands.getMitmProfileModules
+export const previewMitmModuleSubscription = commands.previewMitmModuleSubscription
 export const setMitmModuleApproval = commands.setMitmModuleApproval
 export const setMitmScriptAuthorization = commands.setMitmScriptAuthorization
 export const replayMitmRequest = commands.replayMitmRequest

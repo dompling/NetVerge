@@ -1,8 +1,9 @@
 param(
     [Parameter(Mandatory)][string]$App,
-    [Parameter(Mandatory)][ValidateSet('Open', 'EnableService', 'DisableService', 'ServicePending', 'Restart', 'Healthy', 'FillRule', 'AddSecondRule', 'ConflictSecondRule', 'ToggleSecondRule', 'MoveUpSecondRule', 'DeleteSecondRule', 'OpenRequestRule', 'FillRequestRule', 'OpenPathRule', 'FillPathRule', 'OpenBodyRule', 'FillBodyRule', 'ToggleRule', 'DeleteRule', 'RuleHits', 'RuleHitsZero', 'RecentRequests', 'FilterRecent', 'InspectRecent', 'ClearRecent', 'RecentEmpty', 'PauseRecent', 'ResumeRecent', 'RecentPathVisible', 'ModulePending', 'ModuleActive', 'ModuleUpdatePending', 'ApproveModule', 'RefreshMitm', 'OpenPreviewPanel', 'ArmPreview', 'PreviewCaptured', 'CopyHar', 'CopyCurl', 'ReadExportClipboard', 'OpenHarSave', 'CancelHarSave', 'ConfirmHarSave', 'HarSaveCancelled', 'HarSaveComplete', 'ReplayPrepare', 'ReplayConfirm', 'ReplayComplete', 'ScriptReview', 'ScriptCancel', 'ScriptAuthorize', 'ScriptGranted', 'ScriptNotGranted', 'ScriptRevoke', 'Inspect')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Open', 'EnableService', 'DisableService', 'ServicePending', 'Restart', 'Healthy', 'FillRule', 'AddSecondRule', 'ConflictSecondRule', 'ToggleSecondRule', 'MoveUpSecondRule', 'DeleteSecondRule', 'OpenRequestRule', 'FillRequestRule', 'OpenPathRule', 'FillPathRule', 'OpenBodyRule', 'FillBodyRule', 'ToggleRule', 'DeleteRule', 'RuleHits', 'RuleHitsZero', 'RecentRequests', 'FilterRecent', 'InspectRecent', 'ClearRecent', 'RecentEmpty', 'PauseRecent', 'ResumeRecent', 'RecentPathVisible', 'ModulePending', 'ModuleActive', 'ModuleUpdatePending', 'ApproveModule', 'RefreshMitm', 'OpenPreviewPanel', 'ArmPreview', 'PreviewCaptured', 'CopyHar', 'CopyCurl', 'ReadExportClipboard', 'OpenHarSave', 'CancelHarSave', 'ConfirmHarSave', 'HarSaveCancelled', 'HarSaveComplete', 'ReplayPrepare', 'ReplayConfirm', 'ReplayComplete', 'ScriptReview', 'ScriptCancel', 'ScriptAuthorize', 'ScriptGranted', 'ScriptNotGranted', 'ScriptRevoke', 'OpenSubscription', 'FetchSubscription', 'ReadSubscription', 'CloseSubscription', 'Inspect')][string]$Action,
     [string]$ModuleVersion,
-    [string]$HarPath
+    [string]$HarPath,
+    [string]$PreviewSource
 )
 
 $ErrorActionPreference = 'Stop'
@@ -331,6 +332,45 @@ switch ($Action) {
             if (!$switch -or !$switch.Current.IsEnabled -or (Find-Element 'Approve' ([Windows.Automation.ControlType]::Button))) { break }
         }
         'OK'
+    }
+    'OpenSubscription' {
+        if (Find-Element 'HTTPS manifest URL' ([Windows.Automation.ControlType]::Edit)) { 'OK'; break }
+        $button = Find-Element 'Preview subscription' ([Windows.Automation.ControlType]::Button)
+        if ($button -and $button.Current.IsEnabled) { $button.GetCurrentPattern($invoke).Invoke(); 'OK' }
+    }
+    'FetchSubscription' {
+        if (!$PreviewSource -or $PreviewSource -notmatch '^https://raw\.githubusercontent\.com/[A-Za-z0-9_./-]+$') {
+            throw 'Expected an immutable GitHub fixture URL'
+        }
+        $field = Find-Element 'HTTPS manifest URL' ([Windows.Automation.ControlType]::Edit)
+        if (!$field -or !$field.Current.IsEnabled) { break }
+        $keys = New-Object -ComObject WScript.Shell
+        if (!$keys.AppActivate($process.Id)) { break }
+        $field.SetFocus()
+        if (!$field.Current.HasKeyboardFocus) { break }
+        if ((Read-EditValue 'HTTPS manifest URL') -cne $PreviewSource) {
+            $keys.SendKeys('^a')
+            $keys.SendKeys($PreviewSource)
+            $deadline = [DateTime]::UtcNow.AddSeconds(3)
+            while ((Read-EditValue 'HTTPS manifest URL') -cne $PreviewSource -and [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 80
+            }
+            if ((Read-EditValue 'HTTPS manifest URL') -cne $PreviewSource) { break }
+        }
+        $button = Find-Element 'Fetch preview' ([Windows.Automation.ControlType]::Button)
+        if ($button -and $button.Current.IsEnabled) { $button.GetCurrentPattern($invoke).Invoke(); 'DISPATCHED' }
+    }
+    'ReadSubscription' {
+        if (!(Find-Element 'HTTPS manifest URL' ([Windows.Automation.ControlType]::Edit))) { break }
+        $names = @($root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
+            $n = $_.Current.Name
+            if ($n -match '^(Manifest SHA256: |Approved module SHA256: |Added: |Removed: |Changed: |Not downloaded: |Subscription source returned HTTP )') { $n }
+        })
+        ConvertTo-Json -InputObject $names -Compress
+    }
+    'CloseSubscription' {
+        $button = Find-Element 'Close preview' ([Windows.Automation.ControlType]::Button)
+        if ($button -and $button.Current.IsEnabled) { $button.GetCurrentPattern($invoke).Invoke(); 'OK' }
     }
     'ApproveModule' {
         if (!$ModuleVersion) { throw 'Expected module fixture version is required' }

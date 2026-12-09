@@ -77,6 +77,11 @@ export const commands = {
     __TAURI_INVOKE<RewritePhaseDiagnostic[]>('get_mitm_rewrite_diagnostics'),
   getMitmProfileModules: () =>
     __TAURI_INVOKE<ProfileModulesView>('get_mitm_profile_modules'),
+  previewMitmModuleSubscription: (profileUid: string, source: string) =>
+    __TAURI_INVOKE<ModuleSubscriptionPreview_Serialize>(
+      'preview_mitm_module_subscription',
+      { profileUid, source },
+    ),
   setMitmModuleApproval: (
     profileUid: string,
     moduleId: string,
@@ -911,6 +916,32 @@ export type MitmTrustStatus_Serialize = {
   assessment: MitmTrustAssessment
 }
 
+export type ModuleSubscriptionPreview =
+  | ModuleSubscriptionPreview_Serialize
+  | ModuleSubscriptionPreview_Deserialize
+
+export type ModuleSubscriptionPreview_Deserialize = {
+  id: string
+  name: string
+  version: string
+  manifestSha256: string
+  approvedSha256?: string | null
+  proposedHostnames: string[]
+  changes: SubscriptionChange_Deserialize[]
+  unverifiedAssets: SubscriptionAsset_Deserialize[]
+}
+
+export type ModuleSubscriptionPreview_Serialize = {
+  id: string
+  name: string
+  version: string
+  manifestSha256: string
+  approvedSha256: string | null
+  proposedHostnames: string[]
+  changes: SubscriptionChange_Serialize[]
+  unverifiedAssets: SubscriptionAsset_Serialize[]
+}
+
 export type NetworkInterfaceView =
   | NetworkInterfaceView_Serialize
   | NetworkInterfaceView_Deserialize
@@ -1380,6 +1411,56 @@ export type SidecarFailureSnapshot_Deserialize = {
 export type SidecarFailureSnapshot_Serialize = {
   revision: number
   detail: string | null
+}
+
+export type SubscriptionAsset =
+  | SubscriptionAsset_Serialize
+  | SubscriptionAsset_Deserialize
+
+export type SubscriptionAsset_Deserialize = {
+  entry: string
+  path: string
+  approvedSha256?: string | null
+}
+
+export type SubscriptionAsset_Serialize = {
+  entry: string
+  path: string
+  approvedSha256: string | null
+}
+
+export type SubscriptionChange =
+  | SubscriptionChange_Serialize
+  | SubscriptionChange_Deserialize
+
+export type SubscriptionChangeKind = 'added' | 'removed' | 'changed'
+
+export type SubscriptionChange_Deserialize = {
+  entry: string
+  status: SubscriptionChangeKind
+  fields: SubscriptionField_Deserialize[]
+}
+
+export type SubscriptionChange_Serialize = {
+  entry: string
+  status: SubscriptionChangeKind
+  fields: SubscriptionField_Serialize[]
+}
+
+export type SubscriptionField =
+  | SubscriptionField_Serialize
+  | SubscriptionField_Deserialize
+
+export type SubscriptionField_Deserialize = {
+  name: string
+  approved?: string | null
+  candidate?: string | null
+}
+
+export type SubscriptionField_Serialize = {
+  name: string
+  approved: string | null
+  candidate: string | null
 }
 
 export type SystemInfo = {

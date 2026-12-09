@@ -76,12 +76,13 @@ function stopTree(child) {
   catch { child.kill(); }
 }
 
-function automation(app, action, moduleVersion, harPath) {
+function automation(app, action, moduleVersion, harPath, previewSource) {
   return execFileSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned',
     '-File', path.join(__dirname, 'windows-desktop-uia.ps1'), '-App', app, '-Action', action,
     ...(moduleVersion ? ['-ModuleVersion', moduleVersion] : []),
     ...(harPath ? ['-HarPath', harPath] : []),
+    ...(previewSource ? ['-PreviewSource', previewSource] : []),
   ], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }).trim();
 }
 
@@ -242,11 +243,13 @@ async function main() {
 
     if (moduleTest) {
       await verifyModuleApproval({
-        app, manifest: moduleManifest, netFixture, temp, dnsPort, selected, advancedModule, until, automation,
+        app, manifest: moduleManifest, mitm, netFixture, temp, dnsPort, selected, advancedModule, until, automation,
       });
     }
 
     if (rewriteTest) {
+      await until('open subscription preview without a local module', () => automation(app, 'OpenSubscription') === 'OK');
+      await until('close the empty subscription preview', () => automation(app, 'CloseSubscription') === 'OK');
       const file = path.join(mitm, 'response-header-rule.json');
       for (const enabled of [true, false]) {
         const rule = { enabled, host: selected, path: '/demo', header: 'X-NetVerge-Test', value: '1' };
