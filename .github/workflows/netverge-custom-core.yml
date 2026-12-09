@@ -15,6 +15,7 @@ on:
       - 'src/components/mitm/mitm-config-model.ts'
       - 'src-tauri/src/cmd/mitm.rs'
       - 'src-tauri/src/ipc.rs'
+      - 'src-tauri/src/windows_package.rs'
       - 'src/components/mitm/response-rule-editor.tsx'
       - 'src/components/mitm/rewrite-rule-model.ts'
       - 'src/components/mitm/module-list-card.tsx'

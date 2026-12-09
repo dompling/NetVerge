@@ -18,7 +18,10 @@ impl ServiceIdentity<'_> {
         } else {
             app_id == PRODUCT_ID || (cfg!(debug_assertions) && app_id == DEBUG_ID)
         };
-        ensure!(recognized, "Windows package identifier does not match the selected build");
+        ensure!(
+            recognized,
+            "Windows package identifier does not match the selected build"
+        );
         let (name, pipe, slug) = if test_build {
             (
                 "clash_verge_service_dev",
