@@ -40,6 +40,17 @@ describe('sanitized inspector export', () => {
     expect(entry._netverge.localResponse).toBe(true)
   })
 
+  it('omits credential and internal header names regardless of wire casing', () => {
+    const text = sanitizedHar({
+      ...row,
+      requestHeaders: [['Proxy-Authorization', 'fixture'], ['AUTHORIZATION', 'fixture'], ['Cookie', 'fixture']],
+      responseHeaders: [['WWW-Authenticate', 'fixture'], ['Set-Cookie', 'fixture'], ['X-Whistle-Trace', 'fixture']],
+    })
+    const [entry] = JSON.parse(text).log.entries
+    expect(entry.request.headers).toEqual([])
+    expect(entry.response.headers).toEqual([])
+  })
+
   it('redacts even a deceptive MIME header or length', () => {
     const text = sanitizedHar({ ...row, responseHeaders: [
       ['content-type', 'application/json; token=secret'],
