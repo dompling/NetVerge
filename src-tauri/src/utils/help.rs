@@ -158,7 +158,7 @@ async fn save_yaml_str_inner(path: &Path, yaml_str: &str, prefix: Option<&str>, 
         options.write(true).create_new(true);
         #[cfg(unix)]
         if private {
-            use std::os::unix::fs::OpenOptionsExt;
+            use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
         match options.open(&temporary) {

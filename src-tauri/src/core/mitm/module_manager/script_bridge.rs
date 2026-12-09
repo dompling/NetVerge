@@ -5,7 +5,7 @@ use super::{
     script_authorization::request_gate::{self, Candidate, Context, PreparedRequestScript, RequestScope},
 };
 use crate::core::mitm::{Health, PUBLIC_STATE};
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -134,7 +134,7 @@ fn response_scope_allowed(scope: &RequestScope, status: u16) -> bool {
         return false;
     }
     if scope.body_len.is_some() {
-        scope.method != "HEAD" && (200..=299).contains(&status) && !matches!(status, 204 | 205 | 206)
+        scope.method != "HEAD" && (200..=299).contains(&status) && !matches!(status, 204..=206)
     } else {
         matches!(status, 204 | 205 | 304) || (scope.method == "HEAD" && (200..=299).contains(&status) && status != 206)
     }
@@ -160,7 +160,7 @@ impl Bridge {
                 data,
                 hosts,
                 generation,
-                alive: alive.clone(),
+                alive: Arc::clone(&alive),
                 last_id: 0,
                 pending: None,
                 selection: None,
@@ -242,7 +242,7 @@ impl Bridge {
                 if candidates.is_empty() {
                     Value::Null
                 } else if candidates[0].regex().is_none() {
-                    let candidate = candidates.into_iter().next().expect("nonempty candidates");
+                    let candidate = candidates.into_iter().next().context("no script candidate")?;
                     let prepared = request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), phase, candidate)?;
                     let value = prepared_value(id, &prepared);
                     self.pending = Some(Pending {
@@ -305,6 +305,7 @@ impl Bridge {
             self.selection = None;
             anyhow::bail!("script context changed");
         }
+        drop(grants);
         Ok(result)
     }
 
@@ -361,7 +362,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn strict_wire_schema_rejects_extra_duplicate_missing_and_unknown_fields() -> Result<()> {
+    fn strict_wire_schema_rejects_extra_duplicate_missing_and_unknown_fields() {
         // Test deserialization itself, independent of readiness, sequence,
         // or the duplicate-handshake policy masking a malformed message.
         for message in [
@@ -404,7 +405,6 @@ mod tests {
         );
         assert!(!fresh.handshaken);
         assert_eq!(fresh.last_id, 0);
-        Ok(())
     }
     #[test]
     fn script_header_patch_rejects_reserved_duplicates_and_invalid_values() -> Result<()> {

@@ -319,12 +319,12 @@ impl CoreManager {
             };
         }
 
-        if let Some(launch) = route_launch {
-            if let Err(error) = crate::core::mitm::route_runtime::activate(launch, core_readiness_generation).await {
-                self.core_stopped();
-                let _ = child.kill();
-                return Err(error);
-            }
+        if let Some(launch) = route_launch
+            && let Err(error) = crate::core::mitm::route_runtime::activate(launch, core_readiness_generation).await
+        {
+            self.core_stopped();
+            let _ = child.kill();
+            return Err(error);
         }
         #[cfg(target_os = "windows")]
         self.set_job_handle(Some(job));

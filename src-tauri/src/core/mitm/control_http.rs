@@ -1,6 +1,6 @@
 //! Shared strict response framing for authenticated local control endpoints.
 //! A persistent named pipe does not have to close after a complete response.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 
 pub(crate) const MAX_RESPONSE: usize = 65536;
 

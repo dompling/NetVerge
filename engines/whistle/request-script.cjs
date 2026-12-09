@@ -498,7 +498,6 @@ function createResponseScripts({ bridge, run, execution }) {
 module.exports = {
   createRequestScripts,
   createResponseScripts,
-  bodyLength,
   requestScriptEligible,
   scriptMatchUrl,
   prepareForUrl,

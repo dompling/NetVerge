@@ -1,14 +1,14 @@
 //! Opt-in desktop MITM integration. The normal runtime path is unchanged without the dev flag.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clash_verge_logging::{Type, logging};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -246,7 +246,7 @@ struct RecoveryBudget {
 }
 
 impl RecoveryBudget {
-    fn activate(&mut self, generation: u64) {
+    const fn activate(&mut self, generation: u64) {
         self.generation = Some(generation);
         self.attempts = 0;
     }
@@ -501,7 +501,7 @@ fn start_worker_payload_with_bridge(
     std::fs::create_dir_all(data)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700))?;
     }
     let mut command = Command::new(node);
@@ -512,7 +512,7 @@ fn start_worker_payload_with_bridge(
         .stderr(Stdio::null());
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
+        use std::os::windows::process::CommandExt as _;
         command.creation_flags(0x08000000);
     }
     for (key, _) in std::env::vars_os() {
@@ -674,6 +674,7 @@ pub(crate) async fn prepare(mut config: Mapping) -> Result<Mapping> {
         if let Some(session) = state.as_mut() {
             session.publish = true;
         }
+        drop(state);
         Ok(planned)
     })
     .await?
@@ -767,6 +768,7 @@ pub(crate) async fn ensure_runtime_worker() -> Result<()> {
         if result.is_err() {
             session.set_health(Health::Failed);
         }
+        drop(state);
         result
     })
     .await?
@@ -792,6 +794,7 @@ pub(crate) async fn record_applied_runtime(generation: Option<u64>) {
         };
         session.recovery.activate(generation);
         session.set_health(Health::Checking);
+        drop(state);
         true
     })
     .await
@@ -803,7 +806,7 @@ pub(crate) async fn record_applied_runtime(generation: Option<u64>) {
 
 fn start_monitor() {
     if !MONITOR_STARTED.swap(true, Ordering::AcqRel) {
-        let _ = tokio::spawn(monitor_worker());
+        drop(tokio::spawn(monitor_worker()));
     }
 }
 
@@ -894,6 +897,7 @@ fn recover_worker(generation: u64, data: &Path) {
         return;
     };
     recover_session(session, generation, data);
+    drop(state);
 }
 
 fn recover_session(session: &mut Session, generation: u64, data: &Path) {
@@ -974,7 +978,7 @@ mod tests {
 
     #[test]
     fn desktop_gate_disables_fixed_return_experiment() {
-        assert!(!ROUTING_INHERITANCE_READY);
+        const { assert!(!ROUTING_INHERITANCE_READY) };
         assert!(!development_requested());
     }
 
@@ -1043,7 +1047,7 @@ mod tests {
         rules[0] = Value::from("MATCH,DIRECT");
         altered.insert("rules".into(), Value::Sequence(rules));
         assert!(validate_runtime(&altered, session).is_err());
-        let mut altered = first.clone();
+        let mut altered = first;
         altered.insert("mode".into(), Value::from("global"));
         assert!(validate_runtime(&altered, session).is_err());
         let disabled: LocalConfig = serde_yaml_ng::from_str("mitm: {enable: false}")?;
@@ -1233,7 +1237,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn private_runtime_write_does_not_inherit_old_permissions() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("netverge-private-runtime-{}", nanoid::nanoid!(12)));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("runtime.yaml");

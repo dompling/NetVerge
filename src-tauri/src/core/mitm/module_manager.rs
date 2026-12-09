@@ -511,6 +511,7 @@ pub async fn get_profile_modules() -> Result<ProfileModulesView> {
             "active profile changed; reload modules"
         );
         grants.apply(&snap, &mut view);
+        drop(grants);
         Ok(view)
     })
     .await?
@@ -557,6 +558,7 @@ pub async fn set_module_approval(
             "active profile changed; reload modules"
         );
         grants.apply(&snap, &mut view);
+        drop(grants);
         Ok(view)
     })
     .await?
@@ -597,6 +599,7 @@ pub async fn set_script_authorization(
             grants.authorize(&snap, &view, &module_id, &expected_sha256)?;
             grants.apply(&snap, &mut view);
         }
+        drop(grants);
         Ok(view)
     })
     .await?

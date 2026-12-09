@@ -64,7 +64,7 @@ pub enum Direction {
 }
 
 impl Direction {
-    fn filename(self) -> &'static str {
+    const fn filename(self) -> &'static str {
         match self {
             Self::Request => "request-header-rule.json",
             Self::Response => "response-header-rule.json",

@@ -6,7 +6,7 @@ use super::{
     controller_state::{CoreState, same_hosts},
     valid_host,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
-    io::{Read, Write},
+    io::{Read as _, Write as _},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::Child,
@@ -31,28 +31,36 @@ pub(crate) mod installed_service;
 
 static SERVICE_FAILURE: Mutex<Option<String>> = Mutex::new(None);
 
+#[cfg(all(windows, feature = "netverge-windows-test"))]
 pub(crate) fn service_requested() -> bool {
-    #[cfg(all(windows, feature = "netverge-windows-test"))]
-    return installed_service::requested();
-    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
+    installed_service::requested()
+}
+
+#[cfg(not(all(windows, feature = "netverge-windows-test")))]
+pub(crate) const fn service_requested() -> bool {
     false
 }
 
+#[cfg(all(windows, feature = "netverge-windows-test"))]
 pub(super) fn service_preference() -> Option<bool> {
-    #[cfg(all(windows, feature = "netverge-windows-test"))]
-    return installed_service::next_start();
-    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
+    installed_service::next_start()
+}
+
+#[cfg(not(all(windows, feature = "netverge-windows-test")))]
+pub(super) const fn service_preference() -> Option<bool> {
     None
 }
 
+#[cfg(all(windows, feature = "netverge-windows-test"))]
 pub(crate) async fn set_service_preference(enabled: bool) -> Result<()> {
-    #[cfg(all(windows, feature = "netverge-windows-test"))]
-    return installed_service::set_next_start(enabled).await;
-    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
-    {
-        let _ = enabled;
-        anyhow::bail!("guarded MITM service mode requires a NetVerge Windows development build")
-    }
+    installed_service::set_next_start(enabled).await
+}
+
+#[cfg(not(all(windows, feature = "netverge-windows-test")))]
+pub(crate) fn set_service_preference(_enabled: bool) -> std::future::Ready<Result<()>> {
+    std::future::ready(Err(anyhow::anyhow!(
+        "guarded MITM service mode requires a NetVerge Windows development build"
+    )))
 }
 
 pub(super) fn service_failure() -> Option<String> {
@@ -198,7 +206,7 @@ fn private_data(data: &Path) -> Result<()> {
     );
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
@@ -985,6 +993,7 @@ pub(crate) async fn activate(launch: Launch, generation: u64) -> Result<()> {
             Health::Inactive
         });
         *guard = Some(session);
+        drop(guard);
         Ok(())
     })
     .await??;
@@ -999,6 +1008,7 @@ pub(super) async fn monitor(generation: u64) -> bool {
             return false;
         };
         session.recover(generation);
+        drop(guard);
         true
     })
     .await
@@ -1008,7 +1018,9 @@ pub(super) async fn monitor(generation: u64) -> bool {
 // Existing CoreManager invokes this after the associated core exits.
 pub(super) async fn stop_worker() {
     let _ = tokio::task::spawn_blocking(|| {
-        if let Some(mut session) = ROUTE.lock().take() {
+        // Keep stop and the inactive status publication serialized with activation.
+        let mut route = ROUTE.lock();
+        if let Some(mut session) = route.take() {
             session.stop();
             *PUBLIC_STATE.lock() = PublicState {
                 health: Health::Inactive,
@@ -1017,6 +1029,7 @@ pub(super) async fn stop_worker() {
                 ca: session.ca,
             };
         }
+        drop(route);
     })
     .await;
 }
@@ -1104,11 +1117,13 @@ pub(super) async fn save(expected: String, candidate: MitmSettings) -> Result<Op
             s.recovery.generation == Some(generation) && s.revision == expected,
             "MITM configuration changed; refresh first"
         );
-        (
+        let staged = (
             s.launch.data.clone(),
             s.saved(&s.selection(), false),
             s.saved(&candidate, true),
-        )
+        );
+        drop(guard);
+        staged
     };
     write_saved(&data, &pending)
         .await
@@ -1126,7 +1141,9 @@ pub(super) async fn save(expected: String, candidate: MitmSettings) -> Result<Op
         let selection = s.selection();
         let saved = s.saved(&selection, false);
         saved.validate(&s.launch.bootstrap_sha256)?;
-        Ok((selection, s.revision.clone(), saved))
+        let revision = s.revision.clone();
+        drop(guard);
+        Ok((selection, revision, saved))
     })
     .await?;
     let (selection, revision, saved) = match applied {
@@ -1164,6 +1181,7 @@ pub(super) async fn save(expected: String, candidate: MitmSettings) -> Result<Op
                     if !verified {
                         session.publish(Health::Degraded);
                     }
+                    drop(guard);
                     verified
                 }
             })
@@ -1217,7 +1235,7 @@ pub(super) async fn guard_runtime() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead as _, BufReader};
 
     #[test]
     fn replay_rejects_ambiguous_targets_and_mutating_methods() -> Result<()> {

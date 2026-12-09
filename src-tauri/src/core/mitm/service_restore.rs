@@ -1,7 +1,7 @@
 //! Generation-bound Windows service MITM recovery transport. The service startup gate is independent.
 //! No process-global environment changes, credentials in YAML, or TCP bootstrap.
 use super::{control_http, controller_state::CoreState, service_generation::Generation, service_pipe};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clash_verge_service_ipc::{OwnerCredentials, OwnerSessionProof, get_status, mihomo_ipc_path};
 use serde_json::json;
@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
     net::TcpStream,
     time::timeout,
 };
@@ -62,7 +62,7 @@ async fn exchange_with_auth<S: AsyncRead + AsyncWrite + Unpin>(
     body: &[u8],
 ) -> Result<(u16, Vec<u8>)> {
     timeout(Duration::from_secs(8), async {
-        let auth = authorization.map(|(name, value)| format!("{name}: {value}\r\n")).unwrap_or_default();
+        let auth = authorization.map_or_else(String::new, |(name, value)| format!("{name}: {value}\r\n"));
         let header = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n{auth}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
         stream.write_all(header.as_bytes()).await?;
         stream.write_all(body).await?;

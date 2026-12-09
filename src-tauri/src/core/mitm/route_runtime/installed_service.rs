@@ -8,7 +8,7 @@ use crate::core::{
     owner_identity::current_owner_credentials,
     service,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use clash_verge_service_ipc::{CoreRequirement, OwnerCredentials, OwnerSessionProof};
 use std::{
     path::PathBuf,
@@ -286,16 +286,19 @@ pub(in crate::core::mitm) async fn monitor(readiness: u64) -> bool {
             report_service_failure(&anyhow::Error::from(error).context("guarded service MITM recovery timed out"))
         }
     }
+    drop(route);
     true
 }
 
 pub(in crate::core::mitm) async fn stop() {
-    if let Some(mut state) = ROUTE.lock().await.take() {
+    let mut route = ROUTE.lock().await;
+    if let Some(mut state) = route.take() {
         tokio::task::block_in_place(|| state.worker.stop());
         state.worker.recovery = RecoveryBudget::default();
         state.worker.publish(Health::Inactive);
         SERVICE_FAILURE.lock().take();
     }
+    drop(route);
 }
 
 #[cfg(test)]

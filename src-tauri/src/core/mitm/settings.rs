@@ -1,13 +1,13 @@
 //! Restart-scoped local configuration. Only an explicit developer bootstrap
 //! may select executable paths. IPC can stage domains and policy, never paths.
 use super::{LocalConfig, MitmSettings, PROXY, RETURN, valid_host};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeSet,
-    io::Read,
+    io::Read as _,
     path::{Path, PathBuf},
     sync::OnceLock,
 };

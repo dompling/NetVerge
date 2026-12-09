@@ -37,7 +37,7 @@ impl Generation {
         })
     }
 
-    pub(crate) fn is_restart_of(self, previous: Self) -> bool {
+    pub(crate) const fn is_restart_of(self, previous: Self) -> bool {
         self.owner == previous.owner
             && self.pid != previous.pid
             && self.restarts > previous.restarts

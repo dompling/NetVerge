@@ -1,10 +1,10 @@
 //! Native read-only trust assessment, public CA export and explicit OS manager launch.
 //! No automatic certificate installation/removal, private key access or elevation.
 use super::{MitmPublicCa, public_ca};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::path::Path;
 use tokio::{io::AsyncWriteExt as _, sync::Semaphore};
 
@@ -56,7 +56,7 @@ pub struct MitmTrustStatus {
 }
 
 impl MitmTrustStatus {
-    fn new(fingerprint: Option<String>, assessment: MitmTrustAssessment) -> Self {
+    const fn new(fingerprint: Option<String>, assessment: MitmTrustAssessment) -> Self {
         Self {
             fingerprint,
             user_store: MitmStoreMatch::Unknown,
@@ -223,7 +223,7 @@ fn inspect_native(der: &[u8], fingerprint: String) -> MitmTrustStatus {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn inspect_native(_der: &[u8], fingerprint: String) -> MitmTrustStatus {
+const fn inspect_native(_der: &[u8], fingerprint: String) -> MitmTrustStatus {
     MitmTrustStatus {
         fingerprint: Some(fingerprint),
         user_store: MitmStoreMatch::Unsupported,
@@ -308,7 +308,7 @@ fn management_identity(ca: &MitmPublicCa, expected_fingerprint: &str) -> Result<
 
 #[cfg(windows)]
 fn launch_native_manager() -> Result<()> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, process::Command};
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt as _, path::PathBuf, process::Command};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     // SAFETY: buffer is writable and remains alive during the Win32 call.
     let mut buffer = vec![0u16; 32768];

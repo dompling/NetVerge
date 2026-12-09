@@ -1,8 +1,8 @@
 //! Only connect to the local pipe belonging to the observed service core.
 //! PID verification is independent of the HTTP request/response.
 use super::service_generation::Generation;
-use anyhow::{Context, Result, ensure};
-use std::{os::windows::io::AsRawHandle, time::Duration};
+use anyhow::{Context as _, Result, ensure};
+use std::{os::windows::io::AsRawHandle as _, time::Duration};
 use tokio::{
     net::windows::named_pipe::{ClientOptions, NamedPipeClient},
     time::{Instant, sleep},

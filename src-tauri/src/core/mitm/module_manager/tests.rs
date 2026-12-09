@@ -1,4 +1,5 @@
 use super::*;
+use super::script_authorization::request_gate::{self, Context as GateContext, RequestScope};
 
 #[test]
 fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Result<()> {
@@ -90,7 +91,7 @@ fn script_assets_are_pinned_and_legacy_approvals_require_review() -> Result<()> 
         std::fs::write(&source, original)?;
         std::fs::write(
             ws.join("module.yaml"),
-            r#"
+            r"
 kind: netverge-module
 schema: 1
 id: com.example.scripts
@@ -108,42 +109,13 @@ scripts:
     max-size: 4096
     timeout: 2
     argument: example
-"#,
+",
         )?;
         let preview = || preview_modules_in_dirs(&mitm, Some("prof-a"), Some(&ws), &[]);
         let approve = |sha: &str, enabled| {
             set_module_approval_in_dirs(&mitm, "prof-a", &ws, "com.example.scripts", sha, enabled, &[])
         };
-        let first = preview()?.modules.remove(0);
-        assert_eq!(first.state, ModuleApprovalState::Unapproved);
-        let digest = sha256_hex(original);
-        let blob_path = mitm.join(APPROVED_BLOBS_DIR).join(&digest);
-        assert!(!blob_path.exists());
-        approve(&first.content_sha256, true)?;
-        let stored = read_approval_store(&mitm, "prof-a")?;
-        let pins = &stored.modules["com.example.scripts"].approved_scripts;
-        assert_eq!(pins.len(), 1);
-        assert_eq!(pins[0].source_sha256, digest);
-        assert_eq!(pins[0].source_len as usize, original.len());
-        assert_eq!(pins[0].entry.timeout, Some(2));
-        assert_eq!(pins[0].entry.condition.method.as_deref(), Some("GET"));
-        assert_eq!(std::fs::read(&blob_path)?, original);
-        // No script instructions reach the current production rewrite worker.
-        assert!(!mitm.join(COMPILED_MODULE_FILE).exists());
-
-        // Simulate a store created before script pinning was implemented.
-        let store_path = approval_file(&mitm, "prof-a")?;
-        let mut legacy = stored;
-        legacy
-            .modules
-            .get_mut("com.example.scripts")
-            .context("missing module")?
-            .approved_scripts
-            .clear();
-        std::fs::write(&store_path, serde_json::to_vec(&legacy)?)?;
-        assert_eq!(preview()?.modules[0].state, ModuleApprovalState::UpdatePending);
-        approve(&first.content_sha256, true)?;
-        assert_eq!(preview()?.modules[0].state, ModuleApprovalState::Active);
+        let (first, digest, blob_path) = verify_legacy_pins(&mitm, original, preview, approve)?;
 
         let hosts = vec!["api.example.test".to_owned()];
         let review = || preview_modules_in_dirs(&mitm, Some("prof-a"), Some(&ws), &hosts);
@@ -153,38 +125,7 @@ scripts:
             root: Some(ws.clone()),
         };
         let id = "com.example.scripts";
-        let mut grants = ScriptAuthorizations::new();
-        let mut view = review()?;
-        assert!(view.modules[0].script_authorization_ready);
-        assert!(!view.modules[0].script_authorized);
-        assert_eq!(view.modules[0].scripts[0].source_sha256, digest);
-        assert!(grants.authorize(&snap, &view, id, "stale").is_err());
-        assert!(grants.authorize(&snap, &preview()?, id, &first.content_sha256).is_err());
-        grants.authorize(&snap, &view, id, &first.content_sha256)?;
-        grants.apply(&snap, &mut view);
-        assert!(view.modules[0].script_authorized);
-        let mut restarted = ScriptAuthorizations::new();
-        restarted.apply(&snap, &mut view);
-        assert!(!view.modules[0].script_authorized);
-
-        // Revocation and a profile switch (including a return to the same
-        // profile with a new generation) cannot resurrect the session grant.
-        grants.revoke(id);
-        grants.apply(&snap, &mut view);
-        assert!(!view.modules[0].script_authorized);
-        grants.authorize(&snap, &view, id, &first.content_sha256)?;
-        grants.select(&WorkspaceSnapshot {
-            generation: 2,
-            uid: Some("prof-b".into()),
-            root: None,
-        });
-        let returned = WorkspaceSnapshot {
-            generation: 3,
-            ..snap.clone()
-        };
-        grants.apply(&returned, &mut view);
-        assert!(!view.modules[0].script_authorized);
-        grants.authorize(&returned, &view, id, &first.content_sha256)?;
+        let (mut grants, returned) = verify_consent_scope(&snap, &first, &digest, &preview()?, &mut review()?)?;
 
         // A corrupt content-addressed blob makes even an approved module
         // ineligible; restoring the bytes requires explicit new consent.
@@ -251,7 +192,6 @@ scripts:
 
 #[test]
 fn native_request_gate_rechecks_pins_and_consumes_generation_bound_results() -> Result<()> {
-    use super::script_authorization::request_gate::{self, Context as GateContext, RequestScope};
     let rev = SNAPSHOT_REVISION.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("nv-request-gate-{}-{rev}", std::process::id()));
     let result = (|| -> Result<()> {
@@ -263,7 +203,7 @@ fn native_request_gate_rechecks_pins_and_consumes_generation_bound_results() -> 
         std::fs::write(&file, source)?;
         std::fs::write(
             ws.join("module.yaml"),
-            r#"
+            r"
 kind: netverge-module
 schema: 1
 id: com.example.request
@@ -309,7 +249,7 @@ scripts:
       host: api.example.test
       path: /demo
     script: scripts/hook.js
-"#,
+",
         )?;
         let hosts = vec!["api.example.test".to_owned()];
         let snap = WorkspaceSnapshot {
@@ -339,37 +279,7 @@ scripts:
         let authorize = |grants: &mut ScriptAuthorizations| grants.authorize(&snap, &review()?, id, &digest);
         assert!(prepare(&mut grants).is_err());
         authorize(&mut grants)?;
-        let candidates = request_gate::candidates(&mut grants, &ctx, &scope, "http-request")?;
-        assert_eq!(candidates.len(), 2);
-        assert_eq!(candidates[0].regex(), Some(r"^https://api\.example\.test/demo\?go=1$"));
-        assert!(candidates[1].regex().is_none());
-        let candidate = candidates.into_iter().next().context("regex candidate")?;
-        let regex_ticket =
-            request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), "http-request", candidate)?;
-        assert_eq!(
-            request_gate::accept(&mut grants, &ctx, regex_ticket, &scope, Some("regex".into()))?,
-            Some("regex".into())
-        );
-        let candidate = request_gate::candidates(&mut grants, &ctx, &scope, "http-request")?
-            .into_iter()
-            .next()
-            .context("regex candidate")?;
-        grants.revoke(id);
-        authorize(&mut grants)?;
-        assert!(request_gate::prepare_candidate(&mut grants, &ctx, scope.clone(), "http-request", candidate).is_err());
-        let ticket = request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), "http-request")?
-            .context("expected approved matching body script")?;
-        assert_eq!(ticket.source, source);
-        assert_eq!(ticket.phase(), "http-request");
-        assert_eq!(ticket.script_name(), "com.example.request:request");
-        assert!(request_gate::prepare_matching_body(&mut grants, &ctx, scope.clone(), "http-response")?.is_none());
-        assert_eq!(ticket.argument(), Some("test"));
-        assert_eq!(ticket.timeout_ms(), 2000);
-        assert_eq!(ticket.max_body_bytes(), 1024);
-        assert_eq!(
-            request_gate::accept(&mut grants, &ctx, ticket, &scope, Some("abc!".into()))?,
-            Some("abc!".into())
-        );
+        verify_body_candidates(&mut grants, &ctx, &scope, source, authorize)?;
 
         // An identical revision with newly granted consent cannot revive a
         // result prepared before revocation (ABA).
@@ -423,42 +333,7 @@ scripts:
         }
         let ticket = prepare(&mut grants)?;
         assert!(request_gate::accept(&mut grants, &ctx, ticket, &scope, Some("x".repeat(1025))).is_err());
-        // A body-less candidate is distinct from a body-authorized ticket.
-        let get = RequestScope {
-            method: "GET".into(),
-            body_len: None,
-            ..scope.clone()
-        };
-        let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-request")?
-            .into_iter()
-            .next()
-            .context("expected metadata candidate")?;
-        assert!(candidate.regex().is_none());
-        let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-request", candidate)?;
-        assert!(!ticket.requires_body());
-        assert_eq!(ticket.script_name(), "com.example.request:metadata");
-        assert_eq!(request_gate::accept(&mut grants, &ctx, ticket, &get, None)?, None);
-        let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-request")?
-            .into_iter()
-            .next()
-            .context("expected metadata candidate")?;
-        let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-request", candidate)?;
-        assert!(request_gate::accept(&mut grants, &ctx, ticket, &get, Some("forbidden".into())).is_err());
-        let candidate = request_gate::candidates(&mut grants, &ctx, &get, "http-response")?
-            .into_iter()
-            .next()
-            .context("expected response metadata candidate")?;
-        let ticket = request_gate::prepare_candidate(&mut grants, &ctx, get.clone(), "http-response", candidate)?;
-        assert!(!ticket.requires_body());
-        assert_eq!(ticket.script_name(), "com.example.request:response-metadata");
-        assert!(request_gate::accept(&mut grants, &ctx, ticket, &get, Some("forbidden".into())).is_err());
-        let metadata = RequestScope {
-            body_len: None,
-            ..scope.clone()
-        };
-        let ticket = request_gate::prepare(&mut grants, &ctx, id, "metadata", metadata.clone())?;
-        assert!(request_gate::accept(&mut grants, &ctx, ticket, &metadata, Some("forbidden".into())).is_err());
-        assert!(request_gate::prepare(&mut grants, &ctx, id, "regex", metadata).is_err());
+        verify_metadata_candidates(&mut grants, &ctx, &scope, id)?;
 
         let ticket = prepare(&mut grants)?;
         std::fs::write(&file, "$done();")?;
@@ -485,4 +360,171 @@ scripts:
     })();
     let _ = std::fs::remove_dir_all(&root);
     result
+}
+
+fn verify_legacy_pins(
+    mitm: &Path,
+    original: &[u8],
+    preview: impl Fn() -> Result<ProfileModulesView>,
+    approve: impl Fn(&str, bool) -> Result<ProfileModulesView>,
+) -> Result<(DiscoveredModulePreview, String, PathBuf)> {
+    let first = preview()?.modules.remove(0);
+    assert_eq!(first.state, ModuleApprovalState::Unapproved);
+    let digest = sha256_hex(original);
+    let blob_path = mitm.join(APPROVED_BLOBS_DIR).join(&digest);
+    assert!(!blob_path.exists());
+    approve(&first.content_sha256, true)?;
+    let stored = read_approval_store(mitm, "prof-a")?;
+    let pins = &stored.modules["com.example.scripts"].approved_scripts;
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].source_sha256, digest);
+    assert_eq!(pins[0].source_len as usize, original.len());
+    assert_eq!(pins[0].entry.timeout, Some(2));
+    assert_eq!(pins[0].entry.condition.method.as_deref(), Some("GET"));
+    assert_eq!(std::fs::read(&blob_path)?, original);
+    // No script instructions reach the current production rewrite worker.
+    assert!(!mitm.join(COMPILED_MODULE_FILE).exists());
+
+    // Simulate a store created before script pinning was implemented.
+    let store_path = approval_file(mitm, "prof-a")?;
+    let mut legacy = stored;
+    legacy
+        .modules
+        .get_mut("com.example.scripts")
+        .context("missing module")?
+        .approved_scripts
+        .clear();
+    std::fs::write(&store_path, serde_json::to_vec(&legacy)?)?;
+    assert_eq!(preview()?.modules[0].state, ModuleApprovalState::UpdatePending);
+    approve(&first.content_sha256, true)?;
+    assert_eq!(preview()?.modules[0].state, ModuleApprovalState::Active);
+    Ok((first, digest, blob_path))
+}
+
+fn verify_consent_scope(
+    snap: &WorkspaceSnapshot,
+    first: &DiscoveredModulePreview,
+    digest: &str,
+    without_hosts: &ProfileModulesView,
+    view: &mut ProfileModulesView,
+) -> Result<(ScriptAuthorizations, WorkspaceSnapshot)> {
+    let id = "com.example.scripts";
+    let mut grants = ScriptAuthorizations::new();
+    assert!(view.modules[0].script_authorization_ready);
+    assert!(!view.modules[0].script_authorized);
+    assert_eq!(view.modules[0].scripts[0].source_sha256, digest);
+    assert!(grants.authorize(snap, view, id, "stale").is_err());
+    assert!(grants.authorize(snap, without_hosts, id, &first.content_sha256).is_err());
+    grants.authorize(snap, view, id, &first.content_sha256)?;
+    grants.apply(snap, view);
+    assert!(view.modules[0].script_authorized);
+    let mut restarted = ScriptAuthorizations::new();
+    restarted.apply(snap, view);
+    assert!(!view.modules[0].script_authorized);
+
+    // Revocation and a profile switch (including a return to the same
+    // profile with a new generation) cannot resurrect the session grant.
+    grants.revoke(id);
+    grants.apply(snap, view);
+    assert!(!view.modules[0].script_authorized);
+    grants.authorize(snap, view, id, &first.content_sha256)?;
+    grants.select(&WorkspaceSnapshot {
+        generation: 2,
+        uid: Some("prof-b".into()),
+        root: None,
+    });
+    let returned = WorkspaceSnapshot {
+        generation: 3,
+        ..snap.clone()
+    };
+    grants.apply(&returned, view);
+    assert!(!view.modules[0].script_authorized);
+    grants.authorize(&returned, view, id, &first.content_sha256)?;
+    Ok((grants, returned))
+}
+
+fn verify_body_candidates(
+    grants: &mut ScriptAuthorizations,
+    ctx: &GateContext<'_>,
+    scope: &RequestScope,
+    source: &str,
+    authorize: impl Fn(&mut ScriptAuthorizations) -> Result<()>,
+) -> Result<()> {
+    let candidates = request_gate::candidates(grants, ctx, scope, "http-request")?;
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].regex(), Some(r"^https://api\.example\.test/demo\?go=1$"));
+    assert!(candidates[1].regex().is_none());
+    let candidate = candidates.into_iter().next().context("regex candidate")?;
+    let regex_ticket =
+        request_gate::prepare_candidate(grants, ctx, scope.clone(), "http-request", candidate)?;
+    assert_eq!(
+        request_gate::accept(grants, ctx, regex_ticket, scope, Some("regex".into()))?,
+        Some("regex".into())
+    );
+    let candidate = request_gate::candidates(grants, ctx, scope, "http-request")?
+        .into_iter()
+        .next()
+        .context("regex candidate")?;
+    grants.revoke(id);
+    authorize(grants)?;
+    assert!(request_gate::prepare_candidate(grants, ctx, scope.clone(), "http-request", candidate).is_err());
+    let ticket = request_gate::prepare_matching_body(grants, ctx, scope.clone(), "http-request")?
+        .context("expected approved matching body script")?;
+    assert_eq!(ticket.source, source);
+    assert_eq!(ticket.phase(), "http-request");
+    assert_eq!(ticket.script_name(), "com.example.request:request");
+    assert!(request_gate::prepare_matching_body(grants, ctx, scope.clone(), "http-response")?.is_none());
+    assert_eq!(ticket.argument(), Some("test"));
+    assert_eq!(ticket.timeout_ms(), 2000);
+    assert_eq!(ticket.max_body_bytes(), 1024);
+    assert_eq!(
+        request_gate::accept(grants, ctx, ticket, scope, Some("abc!".into()))?,
+        Some("abc!".into())
+    );
+    Ok(())
+}
+
+fn verify_metadata_candidates(
+    grants: &mut ScriptAuthorizations,
+    ctx: &GateContext<'_>,
+    scope: &RequestScope,
+    id: &str,
+) -> Result<()> {
+    // A body-less candidate is distinct from a body-authorized ticket.
+    let get = RequestScope {
+        method: "GET".into(),
+        body_len: None,
+        ..scope.clone()
+    };
+    let candidate = request_gate::candidates(grants, ctx, &get, "http-request")?
+        .into_iter()
+        .next()
+        .context("expected metadata candidate")?;
+    assert!(candidate.regex().is_none());
+    let ticket = request_gate::prepare_candidate(grants, ctx, get.clone(), "http-request", candidate)?;
+    assert!(!ticket.requires_body());
+    assert_eq!(ticket.script_name(), "com.example.request:metadata");
+    assert_eq!(request_gate::accept(grants, ctx, ticket, &get, None)?, None);
+    let candidate = request_gate::candidates(grants, ctx, &get, "http-request")?
+        .into_iter()
+        .next()
+        .context("expected metadata candidate")?;
+    let ticket = request_gate::prepare_candidate(grants, ctx, get.clone(), "http-request", candidate)?;
+    assert!(request_gate::accept(grants, ctx, ticket, &get, Some("forbidden".into())).is_err());
+    let candidate = request_gate::candidates(grants, ctx, &get, "http-response")?
+        .into_iter()
+        .next()
+        .context("expected response metadata candidate")?;
+    let ticket = request_gate::prepare_candidate(grants, ctx, get.clone(), "http-response", candidate)?;
+    assert!(!ticket.requires_body());
+    assert_eq!(ticket.script_name(), "com.example.request:response-metadata");
+    assert!(request_gate::accept(grants, ctx, ticket, &get, Some("forbidden".into())).is_err());
+    let metadata = RequestScope {
+        body_len: None,
+        ..scope.clone()
+    };
+    let ticket = request_gate::prepare(grants, ctx, id, "metadata", metadata.clone())?;
+    assert!(request_gate::accept(grants, ctx, ticket, &metadata, Some("forbidden".into())).is_err());
+    assert!(request_gate::prepare(grants, ctx, id, "regex", metadata).is_err());
+    Ok(())
 }

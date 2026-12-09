@@ -1537,18 +1537,7 @@ async fn observe_service_core_generation(
         return;
     };
     let candidate = status.and_then(|state| Generation::from_status(expected.generation, state).ok().flatten());
-    #[cfg(windows)]
-    let candidate = if let Some(next) = candidate {
-        if previous == Some(next) || verify_service_core_pipe(expected, next).await {
-            Some(next)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    #[cfg(not(windows))]
-    let _ = previous;
+    let candidate = platform_generation_sample(expected, previous, candidate).await;
     let mut active = ACTIVE_SERVICE_SESSION.lock();
     let Some(session) = active.as_mut().filter(|s| Arc::ptr_eq(&s.proof, expected)) else {
         return;
@@ -1556,14 +1545,12 @@ async fn observe_service_core_generation(
     if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor {
         return;
     }
-    match session.core_generation.observe(candidate) {
+    let transition = session.core_generation.observe(candidate);
+    let current = session.core_generation.current();
+    drop(active);
+    match transition {
         Transition::Initial | Transition::Reconfirmed | Transition::Restarted => {
-            logging!(
-                debug,
-                Type::Service,
-                "service core instance confirmed: {:?}",
-                session.core_generation.current()
-            );
+            logging!(debug, Type::Service, "service core instance confirmed: {current:?}");
         }
         Transition::Rejected => {
             logging!(
@@ -1585,6 +1572,25 @@ fn service_generation_if_current(monitor: u64, expected: &Arc<OwnerSessionProof>
         .as_ref()
         .filter(|s| Arc::ptr_eq(&s.proof, expected))
         .map(|s| s.core_generation.current())
+}
+
+#[cfg(windows)]
+async fn platform_generation_sample(
+    expected: &OwnerSessionProof,
+    previous: Option<Generation>,
+    candidate: Option<Generation>,
+) -> Option<Generation> {
+    let next = candidate?;
+    (previous == Some(next) || verify_service_core_pipe(expected, next).await).then_some(next)
+}
+
+#[cfg(not(windows))]
+fn platform_generation_sample(
+    _expected: &OwnerSessionProof,
+    _previous: Option<Generation>,
+    candidate: Option<Generation>,
+) -> std::future::Ready<Option<Generation>> {
+    std::future::ready(candidate)
 }
 
 #[cfg(windows)]

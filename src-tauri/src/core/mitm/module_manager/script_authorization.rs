@@ -195,7 +195,7 @@ pub(super) mod request_gate {
         pub fn max_body_bytes(&self) -> usize {
             self.pin.entry.max_size.unwrap_or(262_144) as usize
         }
-        pub fn requires_body(&self) -> bool {
+        pub const fn requires_body(&self) -> bool {
             self.pin.entry.requires_body
         }
         pub fn phase(&self) -> &str {
@@ -348,14 +348,13 @@ pub(super) mod request_gate {
         grants.apply(ctx.workspace, &mut view);
         let store = read_approval_store(ctx.mitm_dir, uid)?;
         for module in view.modules.iter().filter(|m| m.script_authorized) {
-            if let Some(entry) = store.modules.get(&module.id) {
-                if let Some(pin) = entry
+            if let Some(entry) = store.modules.get(&module.id)
+                && let Some(pin) = entry
                     .approved_scripts
                     .iter()
                     .find(|pin| matches_scope(pin, &scope, phase, false))
-                {
-                    return prepare_phase(grants, ctx, &module.id, &pin.entry.id, scope, phase, false).map(Some);
-                }
+            {
+                return prepare_phase(grants, ctx, &module.id, &pin.entry.id, scope, phase, false).map(Some);
             }
         }
         Ok(None)
