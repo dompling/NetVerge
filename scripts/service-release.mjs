@@ -1,10 +1,14 @@
 const SERVICE_URL_PREFIX =
   'https://github.com/clash-verge-rev/clash-verge-service-ipc/releases/download'
 
-export function resolveServiceRelease(cargoManifest, host, platform) {
-  const dependency = cargoManifest
+export function productionServiceDependency(cargoManifest) {
+  return cargoManifest
     .split(/\r?\n/)
-    .find((line) => line.trimStart().startsWith('clash_verge_service_ipc ='))
+    .find((line) => line.trimStart().startsWith('upstream_service_ipc ='))
+}
+
+export function resolveServiceRelease(cargoManifest, host, platform) {
+  const dependency = productionServiceDependency(cargoManifest)
   const packageVersion = dependency?.match(/\bversion\s*=\s*"([^"]+)"/)?.[1]
   if (!packageVersion) {
     throw new Error(

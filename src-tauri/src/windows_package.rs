@@ -50,6 +50,16 @@ mod tests {
     use super::{ServiceIdentity, TEST_ID};
 
     #[test]
+    fn linked_client_only_accepts_its_package() {
+        let test_client = cfg!(feature = "netverge-windows-test");
+        assert_eq!(super::check(TEST_ID, true).is_ok(), test_client);
+        assert_eq!(
+            super::check("io.github.clash-verge-rev.clash-verge-rev", false).is_ok(),
+            !test_client
+        );
+    }
+
+    #[test]
     fn windows_package_isolation_rejects_mixed_identities() {
         let stable = ServiceIdentity {
             name: "clash_verge_service",

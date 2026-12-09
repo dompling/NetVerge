@@ -1,6 +1,12 @@
 #![allow(non_snake_case)]
 #![recursion_limit = "512"]
 
+// Select one IPC implementation for every desktop caller, including owner/session types.
+#[cfg(all(windows, feature = "netverge-windows-test"))]
+extern crate netverge_test_service_ipc as clash_verge_service_ipc;
+#[cfg(not(all(windows, feature = "netverge-windows-test")))]
+extern crate upstream_service_ipc as clash_verge_service_ipc;
+
 #[cfg(windows)]
 mod windows_package;
 

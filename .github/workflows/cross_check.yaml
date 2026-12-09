@@ -117,9 +117,13 @@ jobs:
         run: |
           cargo test -p clash-verge --lib --features clippy,netverge-windows-test --target ${{ matrix.target }} core::mitm::
 
-      - name: Verify Windows package identity policy
+      - name: Verify normal Windows client is bound to the upstream service
         if: runner.os == 'Windows'
-        run: cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test --target ${{ matrix.target }} windows_package_isolation_rejects_mixed_identities
+        run: cargo test --locked -p clash-verge --lib --features clippy --target ${{ matrix.target }} windows_package::tests
+
+      - name: Verify isolated Windows client is bound to the fixture service
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test --target ${{ matrix.target }} windows_package::tests
 
       - name: Run Rust workspace configuration unit tests
         working-directory: src-tauri

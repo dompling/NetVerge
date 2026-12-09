@@ -3,7 +3,10 @@
   "workspaces": {
     ".": {
       "entry": ["src/polyfills/*.js!", "scripts/check-contract-changes.mjs!"],
-      "project": ["src/**/*.{js,jsx,ts,tsx,sass,scss}!", "scripts/**/*.{js,mjs}!"]
+      "project": [
+        "src/**/*.{js,jsx,ts,tsx,sass,scss}!",
+        "scripts/**/*.{js,mjs}!"
+      ]
     },
     "engines/whistle": {
       "entry": [

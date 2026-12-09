@@ -76,7 +76,10 @@ impl ScriptAuthorizations {
             snapshot.root.is_some() && snapshot.uid.is_some(),
             "active profile has no dedicated workspace"
         );
-        ensure!(view.profile_uid == snapshot.uid, "active profile changed; reload modules");
+        ensure!(
+            view.profile_uid == snapshot.uid,
+            "active profile changed; reload modules"
+        );
         let module = view
             .modules
             .iter()
