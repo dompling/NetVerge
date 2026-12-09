@@ -229,9 +229,7 @@ pub(crate) fn migrate_flat_profiles_in_dir(
     Ok((changed, obsolete))
 }
 
-/// Resolves a forward-slash relative asset path strictly inside `workspace_root`
-/// (the directory containing the active profile's `config.yaml`).
-pub(crate) fn resolve_workspace_asset(workspace_root: &Path, rel_path: &str) -> Result<PathBuf> {
+pub(crate) fn validate_workspace_asset_path(rel_path: &str) -> Result<()> {
     ensure!(
         !rel_path.is_empty()
             && rel_path.len() <= MAX_ASSET_REL_LEN
@@ -240,17 +238,22 @@ pub(crate) fn resolve_workspace_asset(workspace_root: &Path, rel_path: &str) -> 
             && !rel_path.contains(['\\', ':', '\0']),
         "invalid profile-relative asset path \"{rel_path}\""
     );
+    ensure!(
+        rel_path.split('/').enumerate().all(|(i, s)| i < MAX_ASSET_DEPTH && valid_single_filename(s)),
+        "invalid segment in profile-relative asset path \"{rel_path}\""
+    );
+    Ok(())
+}
+
+/// Resolves a forward-slash relative asset path strictly inside `workspace_root`
+/// (the directory containing the active profile's `config.yaml`).
+pub(crate) fn resolve_workspace_asset(workspace_root: &Path, rel_path: &str) -> Result<PathBuf> {
+    validate_workspace_asset_path(rel_path)?;
     ensure_not_symlink_or_reparse(workspace_root)?;
     let canon_root = dunce::canonicalize(workspace_root)
         .with_context(|| format!("workspace root \"{}\" is unavailable", workspace_root.display()))?;
     let mut current = workspace_root.to_path_buf();
-    let mut depth = 0usize;
     for segment in rel_path.split('/') {
-        depth += 1;
-        ensure!(
-            depth <= MAX_ASSET_DEPTH && valid_single_filename(segment),
-            "invalid segment in profile-relative asset path \"{rel_path}\""
-        );
         current.push(segment);
         ensure_not_symlink_or_reparse(&current)?;
     }

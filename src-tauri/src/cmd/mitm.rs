@@ -123,6 +123,16 @@ pub async fn get_mitm_profile_modules() -> super::CmdResult<mitm::module_manager
 
 #[tauri::command]
 #[specta::specta]
+pub async fn preview_mitm_module_subscription(
+    profile_uid: String,
+    source: String,
+) -> super::CmdResult<mitm::module_manager::subscription::ModuleSubscriptionPreview> {
+    use super::StringifyErr as _;
+    mitm::module_manager::subscription::preview(profile_uid, source).await.stringify_err()
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn set_mitm_module_approval(
     profile_uid: String,
     module_id: String,

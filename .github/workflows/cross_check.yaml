@@ -122,6 +122,17 @@ jobs:
         run: |
           cargo test -p clash-verge --lib --features clippy,verge-dev --target ${{ matrix.target }} config::workspace::
 
+      - name: Generate native frontend contract (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+          test -f dist/index.html || printf '<!doctype html><title>contract</title>\n' > dist/index.html
+          pnpm gen:contract
+          git diff -- src/services/bindings.ts
+
       - name: Provision frontend placeholder for contract generator
         if: runner.os == 'macOS'
         run: |

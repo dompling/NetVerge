@@ -17,6 +17,7 @@ use crate::config::workspace::{
 };
 
 mod script_authorization;
+pub(crate) mod subscription;
 pub(in crate::core::mitm) mod script_bridge;
 use script_authorization::{ScriptAuthorizations, script_pins_valid};
 
