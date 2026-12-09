@@ -122,7 +122,7 @@ async function restartDesktop(app, previousPid) {
 async function main() {
   assert.ok(process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true', 'requires a disposable Windows runner');
   const root = path.resolve(process.argv[2]);
-  const appRoot = path.join(process.env.APPDATA, 'io.github.clash-verge-rev.clash-verge-rev.dev');
+  const appRoot = path.join(process.env.APPDATA, 'io.github.dompling.netverge.mitm-test');
   const app = path.join(root, 'NetVerge-MITM.exe');
   const launcher = path.join(root, 'NetVerge-MITM.ps1');
   const node = path.join(root, 'worker', 'node.exe');
@@ -220,7 +220,6 @@ async function main() {
       cwd: root,
       env: {
         ...process.env,
-        CLASH_VERGE_DEV_SERVICE_DIR: path.join(root, 'service'),
         NETVERGE_MITM_ROUTE_DEV_CONFIG: bootstrap,
         NETVERGE_MITM_SERVICE_CORE_SHA256: coreDigest,
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--force-renderer-accessibility',

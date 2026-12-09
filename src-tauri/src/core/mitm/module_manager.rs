@@ -439,14 +439,14 @@ pub(crate) fn set_module_approval_in_dirs(
 
 fn mitm_data_dir() -> Result<PathBuf> {
     ensure!(
-        cfg!(all(windows, feature = "verge-dev")) && super::route_runtime::requested(),
+        cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested(),
         "MITM module management is unavailable"
     );
     Ok(crate::utils::dirs::app_home_dir()?.join("netverge-mitm-dev"))
 }
 
 pub(crate) fn sync_for_workspace_snapshot(snapshot: &WorkspaceSnapshot) {
-    if !cfg!(all(windows, feature = "verge-dev")) || !super::route_runtime::requested() {
+    if !cfg!(all(windows, feature = "netverge-windows-test")) || !super::route_runtime::requested() {
         return;
     }
     {

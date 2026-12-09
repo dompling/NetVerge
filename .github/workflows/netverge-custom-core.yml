@@ -255,7 +255,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm run prebuild x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm exec tauri build --no-bundle --features verge-dev --target x86_64-pc-windows-msvc --config ./engines/mihomo-route/service/windows-test-tauri.json
+          pnpm exec tauri build --no-bundle --features netverge-windows-test --target x86_64-pc-windows-msvc --config ./engines/mihomo-route/service/windows-test-tauri.json
+      - name: Verify actual desktop identity before assembling the test package
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/clash-verge.exe").Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--verify-test-package-isolation' -PassThru
+          if (!$p.WaitForExit(15000)) { $p.Kill(); throw 'Test desktop did not exit during identity preflight' }
+          if ($p.ExitCode -ne 0) { throw 'Refusing to package a desktop without an isolated test service identity' }
       - name: Build the contained script launcher for the test package
         shell: pwsh
         run: |

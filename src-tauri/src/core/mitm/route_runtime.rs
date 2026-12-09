@@ -19,29 +19,29 @@ const ENV: &str = "NETVERGE_MITM_ROUTE_DEV_CONFIG";
 const API: &str = "/v1/mitm";
 const SELECTION_FILE: &str = "route-selection.yaml";
 static ROUTE: Mutex<Option<RouteSession>> = Mutex::new(None);
-#[cfg(all(windows, feature = "verge-dev"))]
+#[cfg(all(windows, feature = "netverge-windows-test"))]
 pub(crate) mod installed_service;
 
 static SERVICE_FAILURE: Mutex<Option<String>> = Mutex::new(None);
 
 pub(crate) fn service_requested() -> bool {
-    #[cfg(all(windows, feature = "verge-dev"))]
+    #[cfg(all(windows, feature = "netverge-windows-test"))]
     return installed_service::requested();
-    #[cfg(not(all(windows, feature = "verge-dev")))]
+    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
     false
 }
 
 pub(super) fn service_preference() -> Option<bool> {
-    #[cfg(all(windows, feature = "verge-dev"))]
+    #[cfg(all(windows, feature = "netverge-windows-test"))]
     return installed_service::next_start();
-    #[cfg(not(all(windows, feature = "verge-dev")))]
+    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
     None
 }
 
 pub(crate) async fn set_service_preference(enabled: bool) -> Result<()> {
-    #[cfg(all(windows, feature = "verge-dev"))]
+    #[cfg(all(windows, feature = "netverge-windows-test"))]
     return installed_service::set_next_start(enabled).await;
-    #[cfg(not(all(windows, feature = "verge-dev")))]
+    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
     {
         let _ = enabled;
         anyhow::bail!("guarded MITM service mode requires a NetVerge Windows development build")
@@ -82,8 +82,12 @@ impl Launch {
     pub(crate) fn secret(&self) -> &str { &self.core_secret }
 }
 
+fn bootstrap_path() -> Option<std::ffi::OsString> {
+    if cfg!(all(windows, feature = "netverge-windows-test")) { std::env::var_os(ENV) } else { None }
+}
+
 pub(crate) fn requested() -> bool {
-    std::env::var_os(ENV).is_some()
+    bootstrap_path().is_some()
 }
 
 fn random_secret() -> Result<String> {
@@ -170,8 +174,7 @@ fn validate(s: &LocalSettings) -> Result<()> {
 }
 
 pub(crate) async fn prepare_sidecar() -> Result<Option<Launch>> {
-    let Some(path) = std::env::var_os(ENV) else { return Ok(None); };
-    ensure!(cfg!(windows), "original-route sidecar development is currently Windows only");
+    let Some(path) = bootstrap_path() else { return Ok(None); };
     ensure!(crate::core::runstate::RUN_STATE.state().is_admin, "original-route MITM requires an elevated TUN-capable sidecar");
     Ok(Some(prepare_launch(PathBuf::from(path), false).await?))
 }
@@ -600,7 +603,7 @@ impl RouteSession {
             "dataDir": self.launch.data, "port": self.launch.worker_port,
             "hosts": self.launch.settings.hosts, "targetPort": 443, "controlSecret": self.launch.worker_secret
         });
-        let bridge = if cfg!(all(windows, feature = "verge-dev")) {
+        let bridge = if cfg!(all(windows, feature = "netverge-windows-test")) {
             let generation = self.recovery.generation.context("script bridge requires a core generation")?;
             let session = random_secret()?;
             payload["scriptBridgeSession"] = serde_json::Value::String(session.clone());
@@ -735,7 +738,7 @@ fn validate_candidate(candidate: &MitmSettings) -> Result<()> {
 }
 
 pub(super) async fn configured_hostnames() -> Result<Vec<String>> {
-    #[cfg(all(windows, feature = "verge-dev"))]
+    #[cfg(all(windows, feature = "netverge-windows-test"))]
     if service_requested() {
         return Ok(installed_service::configured_hostnames().await);
     }

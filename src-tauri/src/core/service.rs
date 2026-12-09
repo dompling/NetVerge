@@ -607,12 +607,12 @@ pub(crate) fn run_privileged_service_action(action: PendingAction) -> Result<()>
 /// Builds the same runtime bundle description for both service start and staging.
 async fn collect_service_runtime_bundle(config_file: &Path) -> Result<RuntimeBundle> {
     if crate::core::mitm::route_runtime::service_requested() {
-        #[cfg(all(windows, feature = "verge-dev"))]
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
         {
             let core = crate::core::mitm::route_runtime::installed_service::approved_core().await?;
             return collect_runtime_bundle(config_file, &core).await;
         }
-        #[cfg(not(all(windows, feature = "verge-dev")))]
+        #[cfg(not(all(windows, feature = "netverge-windows-test")))]
         bail!("guarded MITM service mode requires a NetVerge Windows development build");
     }
     let verge_config = Config::verge().await;

@@ -30,7 +30,7 @@ mod control_http;
 mod controller_state;
 #[cfg(windows)]
 pub(crate) mod service_pipe;
-#[cfg(all(windows, feature = "verge-dev"))]
+#[cfg(all(windows, feature = "netverge-windows-test"))]
 mod service_restore;
 
 const PROXY: &str = "NETVERGE-MITM";
@@ -632,7 +632,7 @@ async fn monitor_worker() {
         let Some(generation) = manager.current_core_readiness_generation() else {
             continue;
         };
-        #[cfg(all(windows, feature = "verge-dev"))]
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
         if route_runtime::installed_service::monitor(generation).await {
             continue;
         }
@@ -729,7 +729,7 @@ fn recover_session(session: &mut Session, generation: u64, data: &Path) {
 
 // Call only after confirmed core stop or application of a non-MITM runtime.
 pub(crate) async fn stop_worker() {
-    #[cfg(all(windows, feature = "verge-dev"))]
+    #[cfg(all(windows, feature = "netverge-windows-test"))]
     route_runtime::installed_service::stop().await;
     route_runtime::stop_worker().await;
     if !development_requested() {

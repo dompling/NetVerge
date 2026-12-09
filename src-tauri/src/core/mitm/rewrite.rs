@@ -63,7 +63,7 @@ impl Direction {
 }
 
 fn file(filename: &str) -> Result<PathBuf> {
-    ensure!(cfg!(all(windows, feature = "verge-dev")) && super::route_runtime::requested(), "MITM rewrite is unavailable");
+    ensure!(cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested(), "MITM rewrite is unavailable");
     Ok(crate::utils::dirs::app_home_dir()?.join("netverge-mitm-dev").join(filename))
 }
 

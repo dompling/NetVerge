@@ -1,6 +1,9 @@
 #![allow(non_snake_case)]
 #![recursion_limit = "512"]
 
+#[cfg(windows)]
+mod windows_package;
+
 mod cmd;
 pub mod config;
 mod constants;
@@ -152,12 +155,33 @@ fn handle_singleton_startup(
     }
 }
 
+fn desktop_context() -> tauri::Context<tauri::Wry> {
+    #[cfg(feature = "clippy")]
+    { tauri::test::mock_context(tauri::test::noop_assets()) }
+    #[cfg(not(feature = "clippy"))]
+    { tauri::generate_context!() }
+}
+
 pub fn run() -> std::process::ExitCode {
     #[cfg(all(target_os = "macos", not(debug_assertions), not(test)))]
     if utils::macos_launch_guard::enforce_before_initialization() == utils::macos_launch_guard::LaunchDisposition::Exit
     {
         return std::process::ExitCode::SUCCESS;
     }
+
+    #[cfg(windows)]
+    let context = {
+        let context = desktop_context();
+        let preflight = std::env::args_os().any(|arg| arg == "--verify-test-package-isolation");
+        if let Err(error) = windows_package::check(&context.config().identifier, preflight) {
+            eprintln!("{error}");
+            return std::process::ExitCode::FAILURE;
+        }
+        if preflight {
+            return std::process::ExitCode::SUCCESS;
+        }
+        context
+    };
 
     // Runs before the singleton check, which is the first thing to open a file in that directory.
     #[cfg(windows)]
@@ -351,16 +375,9 @@ pub fn run() -> std::process::ExitCode {
         }
     }
 
-    #[cfg(feature = "clippy")]
-    let context = tauri::test::mock_context(tauri::test::noop_assets());
-    #[cfg(feature = "clippy")]
+    #[cfg(not(windows))]
+    let context = desktop_context();
     let app = builder.build(context).unwrap_or_else(|e| {
-        logging!(error, Type::Setup, "Failed to build Tauri application: {}", e);
-        std::process::exit(1);
-    });
-
-    #[cfg(not(feature = "clippy"))]
-    let app = builder.build(tauri::generate_context!()).unwrap_or_else(|e| {
         logging!(error, Type::Setup, "Failed to build Tauri application: {}", e);
         std::process::exit(1);
     });

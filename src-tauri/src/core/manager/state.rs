@@ -387,9 +387,9 @@ impl CoreManager {
         use crate::core::mitm::route_runtime;
         let guarded = route_runtime::service_requested();
         anyhow::ensure!(!route_runtime::requested() || guarded, "the original-route development configuration requires an explicit guarded service opt-in");
-        #[cfg(not(all(windows, feature = "verge-dev")))]
+        #[cfg(not(all(windows, feature = "netverge-windows-test")))]
         anyhow::ensure!(!guarded, "guarded MITM service mode requires a NetVerge Windows development build");
-        #[cfg(all(windows, feature = "verge-dev"))]
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
         let guarded_launch = match guarded {
             true => Some(route_runtime::installed_service::prepare().await.inspect_err(route_runtime::report_service_failure)?),
             false => None,
@@ -405,7 +405,7 @@ impl CoreManager {
             .await?;
             self.mark_core_ready();
             self.core_started(RunningMode::Service);
-            #[cfg(feature = "verge-dev")]
+            #[cfg(feature = "netverge-windows-test")]
             if let Some(launch) = guarded_launch {
                 let readiness = self.current_core_readiness_generation().context("guarded service core is not ready")?;
                 let proof = service::active_service_session()?;

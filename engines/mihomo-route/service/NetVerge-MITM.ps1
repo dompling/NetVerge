@@ -5,7 +5,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$serviceDirectory = Join-Path $PSScriptRoot 'service'
 $manifest = Get-Content (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 $coreName = 'netverge-mihomo-service.exe'
 
@@ -64,7 +63,6 @@ switch ($Action) {
     }
     'Run' {
         $desktop = Get-VerifiedFile 'NetVerge-MITM.exe'
-        $env:CLASH_VERGE_DEV_SERVICE_DIR = $serviceDirectory
         if ($Bootstrap) {
             $null = Get-VerifiedFile "service/$coreName"
             $node = Get-VerifiedFile 'worker/node.exe'

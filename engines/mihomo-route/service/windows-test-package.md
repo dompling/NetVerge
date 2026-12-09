@@ -1,6 +1,6 @@
 # NetVerge MITM Windows x64 test package
 
-Extract the ZIP to a fixed folder. Use PowerShell 7 and keep this folder separate from your normal NetVerge installation. The test client uses the Windows development service `clash_verge_service_dev`.
+Extract the ZIP to a fixed folder. Use PowerShell 7 and keep this folder separate from your normal NetVerge installation. The test client requires the distinct Windows service `clash_verge_service_dev` and stores its profile under `io.github.dompling.netverge.mitm-test`. Before opening any profile or service connection it verifies its compiled service name, pipe and storage namespace against the test bundle ID. A client built with the upstream production IPC is rejected, not redirected.
 
 ```powershell
 ./NetVerge-MITM.ps1 -Action Install
