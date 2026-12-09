@@ -647,7 +647,9 @@ impl CoreManager {
         if crate::core::mitm::route_runtime::service_requested() {
             let result = match startup {
                 StartupDecision::Service => self.start_core_by_service().await,
-                _ => Err(anyhow::anyhow!("guarded MITM service mode requires a ready Windows development service")),
+                _ => Err(anyhow::anyhow!(
+                    "guarded MITM service mode requires a ready Windows development service"
+                )),
             };
             if let Err(error) = &result {
                 crate::core::mitm::route_runtime::report_service_failure(error);

@@ -328,7 +328,13 @@ mod ipc_tests {
             path,
             Path::new(&format!(
                 r"\\.\pipe\verge-mihomo-sidecar-{}-{}",
-                if cfg!(feature = "netverge-windows-test") { "netverge-test" } else if cfg!(debug_assertions) { "dev" } else { "release" },
+                if cfg!(feature = "netverge-windows-test") {
+                    "netverge-test"
+                } else if cfg!(debug_assertions) {
+                    "dev"
+                } else {
+                    "release"
+                },
                 clash_verge_service_ipc::owner_key(&identity)
             ))
         );

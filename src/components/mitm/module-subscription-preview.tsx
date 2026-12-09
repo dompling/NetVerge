@@ -23,7 +23,11 @@ type LoadState = { source: string } & (
   | { kind: 'ready'; preview: Preview }
 )
 
-const statusLabels = { added: 'Added', changed: 'Changed', removed: 'Removed' } as const
+const statusLabels = {
+  added: 'Added',
+  changed: 'Changed',
+  removed: 'Removed',
+} as const
 
 function PreviewResult({ preview }: { preview: Preview }) {
   return (
@@ -38,11 +42,14 @@ function PreviewResult({ preview }: { preview: Preview }) {
       </Typography>
       {preview.proposedHostnames.length > 0 && (
         <Typography variant="body2">
-          Proposed hosts (unchanged by preview): {preview.proposedHostnames.join(', ')}
+          Proposed hosts (unchanged by preview):{' '}
+          {preview.proposedHostnames.join(', ')}
         </Typography>
       )}
       {!preview.changes.length && (
-        <Typography variant="body2">No rule or script definition changes.</Typography>
+        <Typography variant="body2">
+          No rule or script definition changes.
+        </Typography>
       )}
       {preview.changes.map((change) => (
         <Box component="details" key={change.entry}>
@@ -60,14 +67,17 @@ function PreviewResult({ preview }: { preview: Preview }) {
       ))}
       {preview.unverifiedAssets.length > 0 && (
         <Alert severity="warning">
-          Referenced files were not downloaded. Their contents have not been compared.
+          Referenced files were not downloaded. Their contents have not been
+          compared.
         </Alert>
       )}
       {preview.unverifiedAssets.map((asset) => (
         <Stack key={asset.entry} spacing={0}>
           <Typography variant="body2">{`Not downloaded: ${asset.path}`}</Typography>
           <Typography variant="caption">
-            {asset.entry}{asset.approvedSha256 && ` · Previously approved content: ${asset.approvedSha256}`}
+            {asset.entry}
+            {asset.approvedSha256 &&
+              ` · Previously approved content: ${asset.approvedSha256}`}
           </Typography>
         </Stack>
       ))}
@@ -75,7 +85,13 @@ function PreviewResult({ preview }: { preview: Preview }) {
   )
 }
 
-function PreviewDialog({ profileUid, close }: { profileUid: string; close: () => void }) {
+function PreviewDialog({
+  profileUid,
+  close,
+}: {
+  profileUid: string
+  close: () => void
+}) {
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
   const { source } = state
   const busy = state.kind === 'loading'
@@ -85,7 +101,10 @@ function PreviewDialog({ profileUid, close }: { profileUid: string; close: () =>
     if (busy || !source.trim()) return
     setState({ kind: 'loading', source })
     try {
-      const preview = await previewMitmModuleSubscription(profileUid, source.trim())
+      const preview = await previewMitmModuleSubscription(
+        profileUid,
+        source.trim(),
+      )
       setState({ kind: 'ready', source, preview })
     } catch (error) {
       setState({ kind: 'error', source, message: errorDetail(error) })
@@ -93,14 +112,27 @@ function PreviewDialog({ profileUid, close }: { profileUid: string; close: () =>
   }
 
   return (
-    <Dialog open onClose={close} fullWidth maxWidth="md" aria-labelledby="module-subscription-title">
-      <DialogTitle id="module-subscription-title">Module subscription preview</DialogTitle>
+    <Dialog
+      open
+      onClose={close}
+      fullWidth
+      maxWidth="md"
+      aria-labelledby="module-subscription-title"
+    >
+      <DialogTitle id="module-subscription-title">
+        Module subscription preview
+      </DialogTitle>
       <DialogContent>
-        <Box component="form" id="module-subscription-form" onSubmit={(event) => void submit(event)}>
+        <Box
+          component="form"
+          id="module-subscription-form"
+          onSubmit={(event) => void submit(event)}
+        >
           <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
-              Fetch one public HTTPS manifest directly (without a proxy) and compare it with this profile’s approved revision.
-              Nothing is installed, enabled or executed.
+              Fetch one public HTTPS manifest directly (without a proxy) and
+              compare it with this profile’s approved revision. Nothing is
+              installed, enabled or executed.
             </Typography>
             <TextField
               label="HTTPS manifest URL"
@@ -109,17 +141,30 @@ function PreviewDialog({ profileUid, close }: { profileUid: string; close: () =>
               disabled={busy}
               autoComplete="off"
               slotProps={{ htmlInput: { maxLength: 4096, spellCheck: false } }}
-              onChange={(event) => setState({ kind: 'idle', source: event.target.value })}
+              onChange={(event) =>
+                setState({ kind: 'idle', source: event.target.value })
+              }
               fullWidth
             />
-            {state.kind === 'error' && <Alert severity="error">{state.message}</Alert>}
-            {state.kind === 'ready' && <PreviewResult preview={state.preview} />}
+            {state.kind === 'error' && (
+              <Alert severity="error">{state.message}</Alert>
+            )}
+            {state.kind === 'ready' && (
+              <PreviewResult preview={state.preview} />
+            )}
           </Stack>
         </Box>
       </DialogContent>
       <DialogActions>
-        <Button type="button" onClick={close}>Close preview</Button>
-        <Button type="submit" form="module-subscription-form" variant="contained" disabled={busy || !source.trim()}>
+        <Button type="button" onClick={close}>
+          Close preview
+        </Button>
+        <Button
+          type="submit"
+          form="module-subscription-form"
+          variant="contained"
+          disabled={busy || !source.trim()}
+        >
           {busy ? 'Fetching…' : 'Fetch preview'}
         </Button>
       </DialogActions>
@@ -127,14 +172,20 @@ function PreviewDialog({ profileUid, close }: { profileUid: string; close: () =>
   )
 }
 
-export function ModuleSubscriptionPreviewButton({ profileUid }: { profileUid: string }) {
+export function ModuleSubscriptionPreviewButton({
+  profileUid,
+}: {
+  profileUid: string
+}) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <Button size="small" variant="outlined" onClick={() => setOpen(true)}>
         Preview subscription
       </Button>
-      {open && <PreviewDialog profileUid={profileUid} close={() => setOpen(false)} />}
+      {open && (
+        <PreviewDialog profileUid={profileUid} close={() => setOpen(false)} />
+      )}
     </>
   )
 }

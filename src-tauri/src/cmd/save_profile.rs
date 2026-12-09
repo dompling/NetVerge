@@ -47,12 +47,9 @@ pub async fn save_profile_file(
     };
 
     let profiles_dir = dirs::app_profiles_dir().stringify_err()?;
-    let file_path = crate::config::workspace::resolve_profile_file_in_dir(
-        &profiles_dir,
-        Some(index.as_str()),
-        rel_path.as_str(),
-    )
-    .stringify_err()?;
+    let file_path =
+        crate::config::workspace::resolve_profile_file_in_dir(&profiles_dir, Some(index.as_str()), rel_path.as_str())
+            .stringify_err()?;
     let file_path_str = file_path.to_string_lossy().to_string();
 
     // 读取原始内容（在释放profiles_guard后进行）

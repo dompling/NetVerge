@@ -61,7 +61,10 @@ pub async fn change_clash_mode(mode: String) -> Result<(), String> {
     if (crate::core::mitm::development_requested() || crate::core::mitm::route_runtime::service_requested())
         && !mode.as_str().eq_ignore_ascii_case("rule")
     {
-        return Err("MITM development session requires Rule mode; restart without the MITM development flag to change mode".into());
+        return Err(
+            "MITM development session requires Rule mode; restart without the MITM development flag to change mode"
+                .into(),
+        );
     }
     let mut mapping = Mapping::new();
     mapping.insert(Value::from("mode"), Value::from(mode.as_str()));

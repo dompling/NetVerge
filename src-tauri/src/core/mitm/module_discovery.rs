@@ -73,7 +73,11 @@ fn collect_manifest_paths(workspace_root: &Path) -> Result<Vec<(String, PathBuf)
                 continue;
             }
             let meta = std::fs::symlink_metadata(&path)?;
-            let rel = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
+            let rel = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}/{name}")
+            };
             if meta.is_dir() {
                 stack.push((path, rel, depth + 1));
             } else if meta.is_file() && name == "module.yaml" {
@@ -82,7 +86,10 @@ fn collect_manifest_paths(workspace_root: &Path) -> Result<Vec<(String, PathBuf)
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
-    ensure!(found.len() <= MAX_MODULES, "profile exceeds maximum of {MAX_MODULES} module.yaml files");
+    ensure!(
+        found.len() <= MAX_MODULES,
+        "profile exceeds maximum of {MAX_MODULES} module.yaml files"
+    );
     Ok(found)
 }
 
@@ -109,8 +116,7 @@ fn read_bounded_asset(
         return Err("aggregate module manifest/asset size exceeds 1 MiB".into());
     }
     let mut bytes = Vec::with_capacity(len);
-    let read_res = std::fs::File::open(&resolved)
-        .and_then(|f| f.take((max_bytes + 1) as u64).read_to_end(&mut bytes));
+    let read_res = std::fs::File::open(&resolved).and_then(|f| f.take((max_bytes + 1) as u64).read_to_end(&mut bytes));
     if read_res.is_err() || bytes.len() != len {
         return Err(format!("failed to read {label} \"{asset_rel}\" cleanly"));
     }
@@ -133,7 +139,14 @@ fn verify_and_hash_assets(
     let script_paths: BTreeSet<&str> = parsed.manifest.scripts.iter().map(|s| s.script.as_str()).collect();
     let mut script_blobs: BTreeMap<&str, (String, u32)> = BTreeMap::new();
     for script_rel in script_paths {
-        let bytes = read_bounded_asset(workspace_root, script_rel, false, MAX_SCRIPT_SOURCE_BYTES, "script", total_bytes)?;
+        let bytes = read_bounded_asset(
+            workspace_root,
+            script_rel,
+            false,
+            MAX_SCRIPT_SOURCE_BYTES,
+            "script",
+            total_bytes,
+        )?;
         if std::str::from_utf8(&bytes).is_err() {
             return Err(format!("script \"{script_rel}\" must be valid UTF-8"));
         }
@@ -146,20 +159,33 @@ fn verify_and_hash_assets(
         script_blobs.insert(script_rel, (sha.clone(), len));
         parsed.inline_blobs.insert(sha, bytes);
     }
-    let scripts = parsed.manifest.scripts.iter().map(|entry| {
-        let (source_sha256, source_len) = script_blobs.get(entry.script.as_str())
-            .ok_or_else(|| "missing verified script asset".to_owned())?;
-        Ok(PinnedScript {
-            entry: entry.clone(),
-            source_sha256: source_sha256.clone(),
-            source_len: *source_len,
+    let scripts = parsed
+        .manifest
+        .scripts
+        .iter()
+        .map(|entry| {
+            let (source_sha256, source_len) = script_blobs
+                .get(entry.script.as_str())
+                .ok_or_else(|| "missing verified script asset".to_owned())?;
+            Ok(PinnedScript {
+                entry: entry.clone(),
+                source_sha256: source_sha256.clone(),
+                source_len: *source_len,
+            })
         })
-    }).collect::<std::result::Result<Vec<_>, String>>()?;
+        .collect::<std::result::Result<Vec<_>, String>>()?;
 
     let map_paths: BTreeSet<&str> = parsed.map_local_files.iter().map(|(_, p)| p.as_str()).collect();
     let mut resolved_blobs: BTreeMap<&str, (String, u32)> = BTreeMap::new();
     for file_rel in map_paths {
-        let bytes = read_bounded_asset(workspace_root, file_rel, true, MAX_ASSET_BYTES, "map-local file", total_bytes)?;
+        let bytes = read_bounded_asset(
+            workspace_root,
+            file_rel,
+            true,
+            MAX_ASSET_BYTES,
+            "map-local file",
+            total_bytes,
+        )?;
         hasher.update(b"\0map-local\0");
         hasher.update(file_rel.as_bytes());
         hasher.update(b"\0");
@@ -187,9 +213,7 @@ fn verify_and_hash_assets(
     Ok((hex, scripts))
 }
 
-pub(super) fn scan_live_modules(
-    workspace_root: &Path,
-) -> Result<(Vec<VerifiedLiveModule>, Vec<ModuleDiagnostic>)> {
+pub(super) fn scan_live_modules(workspace_root: &Path) -> Result<(Vec<VerifiedLiveModule>, Vec<ModuleDiagnostic>)> {
     let paths = collect_manifest_paths(workspace_root)?;
     let mut total_bytes = 0usize;
     let mut candidates = Vec::new();
@@ -230,13 +254,18 @@ pub(super) fn scan_live_modules(
                 continue;
             }
         };
-        let (content_sha256, scripts) = match verify_and_hash_assets(workspace_root, &rel_path, &raw, &mut parsed, &mut total_bytes) {
-            Ok(sha) => sha,
-            Err(message) => {
-                diagnostics.push(ModuleDiagnostic { manifest_path: rel_path, line: None, message });
-                continue;
-            }
-        };
+        let (content_sha256, scripts) =
+            match verify_and_hash_assets(workspace_root, &rel_path, &raw, &mut parsed, &mut total_bytes) {
+                Ok(sha) => sha,
+                Err(message) => {
+                    diagnostics.push(ModuleDiagnostic {
+                        manifest_path: rel_path,
+                        line: None,
+                        message,
+                    });
+                    continue;
+                }
+            };
         candidates.push(VerifiedLiveModule {
             manifest_path: rel_path,
             id: parsed.manifest.id,

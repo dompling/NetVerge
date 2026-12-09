@@ -7,17 +7,12 @@ use tristr::alias::String;
 #[tauri::command]
 #[specta::specta]
 pub async fn get_runtime_config() -> CmdResult<Option<crate::ipc::YamlMapping>> {
-    Ok(Config::runtime()
-        .await
-        .latest_arc()
-        .config
-        .clone()
-        .map(|mut config| {
-            if crate::core::mitm::development_requested() {
-                crate::core::mitm::redact_runtime_for_ipc(&mut config);
-            }
-            crate::ipc::YamlMapping(config)
-        }))
+    Ok(Config::runtime().await.latest_arc().config.clone().map(|mut config| {
+        if crate::core::mitm::development_requested() {
+            crate::core::mitm::redact_runtime_for_ipc(&mut config);
+        }
+        crate::ipc::YamlMapping(config)
+    }))
 }
 
 #[tauri::command]

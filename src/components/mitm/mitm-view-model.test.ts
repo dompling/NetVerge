@@ -33,19 +33,23 @@ describe('MITM certificate view', () => {
   it('rejects missing, disabled, or changed certificate snapshots', () => {
     expect(canManageMitmCertificate(undefined)).toBe(false)
     expect(canManageMitmCertificate({ ...snapshot, trust: null })).toBe(false)
-    expect(canManageMitmCertificate({
-      ...snapshot,
-      status: { ...snapshot.status, developmentRequested: false },
-    })).toBe(false)
+    expect(
+      canManageMitmCertificate({
+        ...snapshot,
+        status: { ...snapshot.status, developmentRequested: false },
+      }),
+    ).toBe(false)
     const changed = {
       ...snapshot,
       trust: { ...snapshot.trust!, fingerprint: 'b'.repeat(64) },
     }
     expect(hasMitmIdentityMismatch(changed)).toBe(true)
     expect(canManageMitmCertificate(changed)).toBe(false)
-    expect(canManageMitmCertificate({
-      ...snapshot,
-      status: { ...snapshot.status, caFingerprint: null },
-    })).toBe(false)
+    expect(
+      canManageMitmCertificate({
+        ...snapshot,
+        status: { ...snapshot.status, caFingerprint: null },
+      }),
+    ).toBe(false)
   })
 })

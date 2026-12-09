@@ -27,5 +27,9 @@ export const navigationItems = {
 
 // Keep the experimental desktop feature out of Linux navigation until supported.
 export function isNavigationItemAvailable(path: string, platform: string) {
-  return path !== navigationItems.mitm.path || platform === 'windows' || platform === 'macos'
+  return (
+    path !== navigationItems.mitm.path ||
+    platform === 'windows' ||
+    platform === 'macos'
+  )
 }

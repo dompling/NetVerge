@@ -16,10 +16,19 @@ import { useTranslation } from 'react-i18next'
 import useSWR, { useSWRConfig } from 'swr'
 
 import type { RecentRequest } from '@/services/bindings'
-import { armMitmResponsePreview, clearMitmRecentRequests, getMitmRecentRequests, replayMitmRequest } from '@/services/cmds'
+import {
+  armMitmResponsePreview,
+  clearMitmRecentRequests,
+  getMitmRecentRequests,
+  replayMitmRequest,
+} from '@/services/cmds'
 import getSystem from '@/utils/get-system'
 
-import { exportRequestUrl, sanitizedCurl, sanitizedHar } from './recent-request-export'
+import {
+  exportRequestUrl,
+  sanitizedCurl,
+  sanitizedHar,
+} from './recent-request-export'
 
 function HeaderList({
   title,
@@ -97,7 +106,10 @@ export function RecentRequests() {
       setArming(false)
     }
   }
-  const exportRequest = async (entry: RecentRequest, kind: 'curl' | 'har-copy' | 'har-save') => {
+  const exportRequest = async (
+    entry: RecentRequest,
+    kind: 'curl' | 'har-copy' | 'har-save',
+  ) => {
     setExportBusy(true)
     setExportNotice('')
     setActionError(false)
@@ -137,10 +149,17 @@ export function RecentRequests() {
     setReplayNotice('')
     setReplaying(true)
     try {
-      const status = await replayMitmRequest(target.id, target.completedAt, target.method, url)
+      const status = await replayMitmRequest(
+        target.id,
+        target.completedAt,
+        target.method,
+        url,
+      )
       setReplayNotice(`Replay completed: HTTP ${status}`)
     } catch {
-      setReplayNotice('Replay failed. Request may have been sent; no automatic retry.')
+      setReplayNotice(
+        'Replay failed. Request may have been sent; no automatic retry.',
+      )
     } finally {
       setReplaying(false)
     }
@@ -222,7 +241,10 @@ export function RecentRequests() {
               <Button
                 size="small"
                 disabled={clearing || replaying || !data}
-                onClick={() => { setReplayTarget(null); setSnapshot(snapshot === null ? (live ?? []) : null) }}
+                onClick={() => {
+                  setReplayTarget(null)
+                  setSnapshot(snapshot === null ? (live ?? []) : null)
+                }}
               >
                 {t(
                   snapshot === null
@@ -232,7 +254,13 @@ export function RecentRequests() {
               </Button>
               <Button
                 size="small"
-                disabled={clearing || arming || exportBusy || replaying || (!data?.length && !armedNotice)}
+                disabled={
+                  clearing ||
+                  arming ||
+                  exportBusy ||
+                  replaying ||
+                  (!data?.length && !armedNotice)
+                }
                 onClick={() => void clear()}
               >
                 {t('settings.mitm.recent.clear')}
@@ -249,10 +277,11 @@ export function RecentRequests() {
               Capture next JSON response
             </Button>
             <Typography variant="caption" color="text.secondary">
-              Optional one-shot preview of the next admitted response within 30 seconds.
-              Only complete uncompressed UTF-8 JSON up to 2 KiB. Known sensitive keys
-              are redacted; other sensitive content may remain. Clear requests to cancel
-              capture and discard previews. Nothing is saved to disk.
+              Optional one-shot preview of the next admitted response within 30
+              seconds. Only complete uncompressed UTF-8 JSON up to 2 KiB. Known
+              sensitive keys are redacted; other sensitive content may remain.
+              Clear requests to cancel capture and discard previews. Nothing is
+              saved to disk.
             </Typography>
             {armedNotice && (
               <Typography variant="caption" role="status">
@@ -294,22 +323,45 @@ export function RecentRequests() {
               <option value="none">{t('settings.mitm.recent.none')}</option>
             </TextField>
           </Stack>
-          {exportNotice && <Typography variant="caption" role="status">{exportNotice}</Typography>}
-          {replayNotice && <Typography variant="caption" role="status">{replayNotice}</Typography>}
+          {exportNotice && (
+            <Typography variant="caption" role="status">
+              {exportNotice}
+            </Typography>
+          )}
+          {replayNotice && (
+            <Typography variant="caption" role="status">
+              {replayNotice}
+            </Typography>
+          )}
           {replayTarget && (
             <Alert severity="warning">
               <Stack spacing={1}>
                 <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-                  {`Send one new ${replayTarget.method} request to ${exportRequestUrl(replayTarget)}?`}
-                  {' '}Original query, headers, credentials and body are omitted.
+                  {`Send one new ${replayTarget.method} request to ${exportRequestUrl(replayTarget)}?`}{' '}
+                  Original query, headers, credentials and body are omitted.
                   Current TUN rules apply; even GET can change server state.
                 </Typography>
                 <Stack direction="row" spacing={1}>
-                  <Button size="small" onClick={() => setReplayTarget(null)}>Cancel replay</Button>
-                  <Button size="small" variant="contained"
-                    disabled={replaying || clearing || snapshot !== null ||
-                      !live?.some(e => e.id === replayTarget.id && e.completedAt === replayTarget.completedAt)}
-                    onClick={() => void confirmReplay()}>Confirm replay</Button>
+                  <Button size="small" onClick={() => setReplayTarget(null)}>
+                    Cancel replay
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    disabled={
+                      replaying ||
+                      clearing ||
+                      snapshot !== null ||
+                      !live?.some(
+                        (e) =>
+                          e.id === replayTarget.id &&
+                          e.completedAt === replayTarget.completedAt,
+                      )
+                    }
+                    onClick={() => void confirmReplay()}
+                  >
+                    Confirm replay
+                  </Button>
                 </Stack>
               </Stack>
             </Alert>
@@ -401,7 +453,10 @@ export function RecentRequests() {
                         <Typography
                           variant="caption"
                           color="text.secondary"
-                          sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}
+                          sx={{
+                            fontFamily: 'monospace',
+                            overflowWrap: 'anywhere',
+                          }}
                         >
                           {`Rule IDs · ${entry.matchedRuleIds?.join(', ')}`}
                         </Typography>
@@ -417,27 +472,74 @@ export function RecentRequests() {
                         headers={entry.responseHeaders}
                       />
                       <Stack spacing={0.5}>
-                        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-                          <Button size="small" disabled={exportBusy || clearing || !exportRequestUrl(entry)}
-                            onClick={() => void exportRequest(entry, 'har-save')}>Save sanitized HAR</Button>
-                          <Button size="small" disabled={exportBusy || clearing || !exportRequestUrl(entry)}
-                            onClick={() => void exportRequest(entry, 'har-copy')}>Copy sanitized HAR</Button>
-                          <Button size="small" disabled={exportBusy || clearing || !exportRequestUrl(entry)}
-                            onClick={() => void exportRequest(entry, 'curl')}>Copy sanitized cURL</Button>
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          sx={{ flexWrap: 'wrap' }}
+                        >
+                          <Button
+                            size="small"
+                            disabled={
+                              exportBusy || clearing || !exportRequestUrl(entry)
+                            }
+                            onClick={() =>
+                              void exportRequest(entry, 'har-save')
+                            }
+                          >
+                            Save sanitized HAR
+                          </Button>
+                          <Button
+                            size="small"
+                            disabled={
+                              exportBusy || clearing || !exportRequestUrl(entry)
+                            }
+                            onClick={() =>
+                              void exportRequest(entry, 'har-copy')
+                            }
+                          >
+                            Copy sanitized HAR
+                          </Button>
+                          <Button
+                            size="small"
+                            disabled={
+                              exportBusy || clearing || !exportRequestUrl(entry)
+                            }
+                            onClick={() => void exportRequest(entry, 'curl')}
+                          >
+                            Copy sanitized cURL
+                          </Button>
                           {['GET', 'HEAD'].includes(entry.method) && (
-                            <Button size="small" disabled={replaying || clearing || snapshot !== null || !exportRequestUrl(entry)}
-                              onClick={() => { setReplayNotice(''); setReplayTarget(entry) }}>Replay request</Button>
+                            <Button
+                              size="small"
+                              disabled={
+                                replaying ||
+                                clearing ||
+                                snapshot !== null ||
+                                !exportRequestUrl(entry)
+                              }
+                              onClick={() => {
+                                setReplayNotice('')
+                                setReplayTarget(entry)
+                              }}
+                            >
+                              Replay request
+                            </Button>
                           )}
                         </Stack>
                         <Typography variant="caption" color="text.secondary">
-                          Metadata only: query, credentials, arbitrary header values and bodies omitted.
-                          The original hostname and path may contain private identifiers; review before sharing.
-                          cURL is a command template, not a complete replay.
+                          Metadata only: query, credentials, arbitrary header
+                          values and bodies omitted. The original hostname and
+                          path may contain private identifiers; review before
+                          sharing. cURL is a command template, not a complete
+                          replay.
                         </Typography>
                       </Stack>
                       {entry.responsePreview != null && (
                         <Box>
-                          <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                          <Typography
+                            variant="caption"
+                            sx={{ fontWeight: 600 }}
+                          >
                             Response body preview (redacted keys)
                           </Typography>
                           <Typography
@@ -445,7 +547,12 @@ export function RecentRequests() {
                             variant="caption"
                             role="group"
                             aria-label={`Response preview: ${entry.responsePreview}`}
-                            sx={{ m: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'monospace' }}
+                            sx={{
+                              m: 0,
+                              whiteSpace: 'pre-wrap',
+                              overflowWrap: 'anywhere',
+                              fontFamily: 'monospace',
+                            }}
                           >
                             {entry.responsePreview}
                           </Typography>

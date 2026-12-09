@@ -282,7 +282,10 @@ function RuleListForm({
                       onChange={(event) => {
                         const next = draftRef.current.map((row) =>
                           row.uid === item.uid
-                            ? { ...row, method: event.target.value || undefined }
+                            ? {
+                                ...row,
+                                method: event.target.value || undefined,
+                              }
                             : row,
                         )
                         updateDraft(next)

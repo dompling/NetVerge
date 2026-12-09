@@ -16,8 +16,16 @@ pub async fn set_mitm_service_mode(enabled: bool) -> super::CmdResult<()> {
     logging!(info, Type::Cmd, "[MITM] service preference requested: {enabled}");
     let result = mitm::route_runtime::set_service_preference(enabled).await;
     match &result {
-        Ok(()) => { logging!(info, Type::Cmd, "[MITM] service preference persisted: {enabled}"); }
-        Err(error) => { logging!(warn, Type::Cmd, "[MITM] service preference save failed ({enabled}): {error:#}"); }
+        Ok(()) => {
+            logging!(info, Type::Cmd, "[MITM] service preference persisted: {enabled}");
+        }
+        Err(error) => {
+            logging!(
+                warn,
+                Type::Cmd,
+                "[MITM] service preference save failed ({enabled}): {error:#}"
+            );
+        }
     }
     result.stringify_err()
 }
@@ -31,9 +39,14 @@ pub fn get_response_header_rules() -> super::CmdResult<Vec<mitm::rewrite::Respon
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_response_header_rules(expected: Vec<mitm::rewrite::ResponseHeaderRule>, rules: Vec<mitm::rewrite::ResponseHeaderRule>) -> super::CmdResult<()> {
+pub async fn save_response_header_rules(
+    expected: Vec<mitm::rewrite::ResponseHeaderRule>,
+    rules: Vec<mitm::rewrite::ResponseHeaderRule>,
+) -> super::CmdResult<()> {
     use super::StringifyErr as _;
-    mitm::rewrite::save(mitm::rewrite::Direction::Response, expected, rules).await.stringify_err()
+    mitm::rewrite::save(mitm::rewrite::Direction::Response, expected, rules)
+        .await
+        .stringify_err()
 }
 
 #[tauri::command]
@@ -51,9 +64,14 @@ pub fn get_request_header_rules() -> super::CmdResult<Vec<mitm::rewrite::Respons
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_request_header_rules(expected: Vec<mitm::rewrite::ResponseHeaderRule>, rules: Vec<mitm::rewrite::ResponseHeaderRule>) -> super::CmdResult<()> {
+pub async fn save_request_header_rules(
+    expected: Vec<mitm::rewrite::ResponseHeaderRule>,
+    rules: Vec<mitm::rewrite::ResponseHeaderRule>,
+) -> super::CmdResult<()> {
     use super::StringifyErr as _;
-    mitm::rewrite::save(mitm::rewrite::Direction::Request, expected, rules).await.stringify_err()
+    mitm::rewrite::save(mitm::rewrite::Direction::Request, expected, rules)
+        .await
+        .stringify_err()
 }
 
 #[tauri::command]
@@ -71,7 +89,10 @@ pub fn get_url_path_rules() -> super::CmdResult<Vec<mitm::rewrite::UrlPathRule>>
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_url_path_rules(expected: Vec<mitm::rewrite::UrlPathRule>, rules: Vec<mitm::rewrite::UrlPathRule>) -> super::CmdResult<()> {
+pub async fn save_url_path_rules(
+    expected: Vec<mitm::rewrite::UrlPathRule>,
+    rules: Vec<mitm::rewrite::UrlPathRule>,
+) -> super::CmdResult<()> {
     use super::StringifyErr as _;
     mitm::rewrite::save_path(expected, rules).await.stringify_err()
 }
@@ -91,7 +112,10 @@ pub fn get_response_body_rules() -> super::CmdResult<Vec<mitm::rewrite::Response
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_response_body_rules(expected: Vec<mitm::rewrite::ResponseBodyRule>, rules: Vec<mitm::rewrite::ResponseBodyRule>) -> super::CmdResult<()> {
+pub async fn save_response_body_rules(
+    expected: Vec<mitm::rewrite::ResponseBodyRule>,
+    rules: Vec<mitm::rewrite::ResponseBodyRule>,
+) -> super::CmdResult<()> {
     use super::StringifyErr as _;
     mitm::rewrite::save_body(expected, rules).await.stringify_err()
 }
@@ -128,7 +152,9 @@ pub async fn preview_mitm_module_subscription(
     source: String,
 ) -> super::CmdResult<mitm::module_manager::subscription::ModuleSubscriptionPreview> {
     use super::StringifyErr as _;
-    mitm::module_manager::subscription::preview(profile_uid, source).await.stringify_err()
+    mitm::module_manager::subscription::preview(profile_uid, source)
+        .await
+        .stringify_err()
 }
 
 #[tauri::command]
@@ -161,9 +187,16 @@ pub async fn set_mitm_script_authorization(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn replay_mitm_request(id: u32, completed_at: String, expected_method: String, expected_url: String) -> super::CmdResult<u16> {
+pub async fn replay_mitm_request(
+    id: u32,
+    completed_at: String,
+    expected_method: String,
+    expected_url: String,
+) -> super::CmdResult<u16> {
     use super::StringifyErr as _;
-    mitm::route_runtime::replay_request(id, completed_at, expected_method, expected_url).await.stringify_err()
+    mitm::route_runtime::replay_request(id, completed_at, expected_method, expected_url)
+        .await
+        .stringify_err()
 }
 
 #[tauri::command]
@@ -221,7 +254,10 @@ pub async fn get_mitm_config() -> super::CmdResult<mitm::settings::MitmConfigVie
 /// Stage local MITM configuration after native confirmation; no live activation.
 #[tauri::command]
 #[specta::specta]
-pub async fn save_mitm_config(expected_revision: String, candidate: mitm::MitmSettings) -> super::CmdResult<Option<mitm::settings::MitmConfigView>> {
+pub async fn save_mitm_config(
+    expected_revision: String,
+    candidate: mitm::MitmSettings,
+) -> super::CmdResult<Option<mitm::settings::MitmConfigView>> {
     use super::StringifyErr as _;
     mitm::settings::save(expected_revision, candidate).await.stringify_err()
 }

@@ -157,9 +157,13 @@ fn handle_singleton_startup(
 
 fn desktop_context() -> tauri::Context<tauri::Wry> {
     #[cfg(feature = "clippy")]
-    { tauri::test::mock_context(tauri::test::noop_assets()) }
+    {
+        tauri::test::mock_context(tauri::test::noop_assets())
+    }
     #[cfg(not(feature = "clippy"))]
-    { tauri::generate_context!() }
+    {
+        tauri::generate_context!()
+    }
 }
 
 pub fn run() -> std::process::ExitCode {

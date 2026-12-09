@@ -1,6 +1,4 @@
-use super::{
-    ENV, Launch, RouteSession, SERVICE_FAILURE, prepare_launch, private_data, report_service_failure,
-};
+use super::{ENV, Launch, RouteSession, SERVICE_FAILURE, prepare_launch, private_data, report_service_failure};
 use crate::core::{
     mitm::{
         Health, MitmSettings, RecoveryBudget,
@@ -14,7 +12,10 @@ use anyhow::{Context, Result, ensure};
 use clash_verge_service_ipc::{CoreRequirement, OwnerCredentials, OwnerSessionProof};
 use std::{
     path::PathBuf,
-    sync::{Arc, OnceLock, atomic::{AtomicBool, Ordering}},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{sync::Mutex, time::timeout};
@@ -32,7 +33,9 @@ struct Startup {
 }
 
 fn preference_path() -> Result<PathBuf> {
-    Ok(crate::utils::dirs::app_home_dir()?.join("netverge-mitm-dev").join(PREFERENCE_FILE))
+    Ok(crate::utils::dirs::app_home_dir()?
+        .join("netverge-mitm-dev")
+        .join(PREFERENCE_FILE))
 }
 
 fn startup() -> &'static Startup {
@@ -40,12 +43,24 @@ fn startup() -> &'static Startup {
         let digest = (|| -> Result<_> {
             let path = preference_path()?;
             match super::super::settings::read_bounded(&path) {
-                Ok(raw) => serde_yaml_ng::from_slice::<Option<String>>(&raw).context("invalid guarded MITM service preference"),
-                Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => Ok(None),
+                Ok(raw) => {
+                    serde_yaml_ng::from_slice::<Option<String>>(&raw).context("invalid guarded MITM service preference")
+                }
+                Err(error)
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    Ok(None)
+                }
                 Err(error) => Err(error).context("read guarded MITM service preference"),
             }
-        })().map_err(|error| format!("{error:#}"));
-        Startup { next: AtomicBool::new(!matches!(digest, Ok(None))), digest }
+        })()
+        .map_err(|error| format!("{error:#}"));
+        Startup {
+            next: AtomicBool::new(!matches!(digest, Ok(None))),
+            digest,
+        }
     })
 }
 
@@ -54,9 +69,11 @@ pub(super) fn requested() -> bool {
 }
 
 pub(super) async fn configured_hostnames() -> Vec<String> {
-    ROUTE.lock().await.as_ref().map_or_else(Vec::new, |state| {
-        state.worker.selection().hostname
-    })
+    ROUTE
+        .lock()
+        .await
+        .as_ref()
+        .map_or_else(Vec::new, |state| state.worker.selection().hostname)
 }
 
 pub(super) fn next_start() -> Option<bool> {
@@ -68,7 +85,8 @@ pub(super) async fn set_next_start(enabled: bool) -> Result<()> {
     let _write = WRITE_PREFERENCE.lock().await;
     let preference = startup();
     let digest = if enabled {
-        let digest = std::env::var(DIGEST_ENV).context("set NETVERGE_MITM_SERVICE_CORE_SHA256 to the approved core digest")?;
+        let digest =
+            std::env::var(DIGEST_ENV).context("set NETVERGE_MITM_SERVICE_CORE_SHA256 to the approved core digest")?;
         prepare().await?;
         inspect_core(&digest).await?;
         Some(digest)
@@ -76,7 +94,10 @@ pub(super) async fn set_next_start(enabled: bool) -> Result<()> {
         None
     };
     let path = preference_path()?;
-    private_data(path.parent().context("guarded service preference has no parent directory")?)?;
+    private_data(
+        path.parent()
+            .context("guarded service preference has no parent directory")?,
+    )?;
     let yaml = serde_yaml_ng::to_string(&digest)?;
     crate::utils::help::save_yaml_str_private(&path, &yaml, None).await?;
     preference.next.store(enabled, Ordering::Release);
@@ -92,18 +113,35 @@ struct ServiceRoute {
 }
 
 pub(crate) async fn approved_core() -> Result<PathBuf> {
-    let expected = startup().digest.as_ref().map_err(|error| anyhow::anyhow!("{error}"))?
-        .as_deref().context("guarded service core SHA-256 is missing")?;
+    let expected = startup()
+        .digest
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .as_deref()
+        .context("guarded service core SHA-256 is missing")?;
     inspect_core(expected).await?;
     Ok(clash_verge_service_ipc::service_paths()?.core_dir().join(CORE_NAME))
 }
 
 async fn inspect_core(expected: &str) -> Result<()> {
-    ensure!(is_sha256(expected), "guarded service core SHA-256 must contain 64 hexadecimal digits");
-    let requirements = [CoreRequirement { name: CORE_NAME.into(), sha256: Some(expected.into()) }];
-    let status = timeout(Duration::from_secs(8), clash_verge_service_ipc::inspect_installation(&requirements))
-        .await.context("timed out verifying the approved guarded core")??;
-    ensure!(status.satisfies(&requirements), "approve the matching NetVerge guarded core with the Windows development service installer");
+    ensure!(
+        is_sha256(expected),
+        "guarded service core SHA-256 must contain 64 hexadecimal digits"
+    );
+    let requirements = [CoreRequirement {
+        name: CORE_NAME.into(),
+        sha256: Some(expected.into()),
+    }];
+    let status = timeout(
+        Duration::from_secs(8),
+        clash_verge_service_ipc::inspect_installation(&requirements),
+    )
+    .await
+    .context("timed out verifying the approved guarded core")??;
+    ensure!(
+        status.satisfies(&requirements),
+        "approve the matching NetVerge guarded core with the Windows development service installer"
+    );
     Ok(())
 }
 
@@ -131,7 +169,11 @@ pub(crate) async fn attach(launch: Launch, generation: u64, proof: Arc<OwnerSess
     worker.recovery.activate(generation);
     worker.publish(Health::Checking);
     *ROUTE.lock().await = Some(ServiceRoute {
-        worker, proof, watch: GenerationWatch::default(), controller: None, restored: false,
+        worker,
+        proof,
+        watch: GenerationWatch::default(),
+        controller: None,
+        restored: false,
     });
     SERVICE_FAILURE.lock().take();
     super::super::start_monitor();
@@ -156,27 +198,46 @@ impl ServiceRoute {
             }
             Transition::Unchanged | Transition::Reconfirmed => {}
         }
-        let generation = self.watch.current().context("guarded service generation is unavailable")?;
+        let generation = self
+            .watch
+            .current()
+            .context("guarded service generation is unavailable")?;
         if self.controller.is_none() {
             let port = service_restore::free_port()?;
-            ensure!(port != self.worker.launch.worker_port, "guarded controller and worker ports collide");
+            ensure!(
+                port != self.worker.launch.worker_port,
+                "guarded controller and worker ports collide"
+            );
             self.controller = Some(BoundController::new(generation, port)?);
         }
-        let controller = self.controller.as_ref().context("guarded service controller is unavailable")?;
+        let controller = self
+            .controller
+            .as_ref()
+            .context("guarded service controller is unavailable")?;
         let MitmSettings { enable, hostname, .. } = self.worker.selection();
         let was_running = match self.worker.child.as_mut() {
             Some(child) => child.try_wait()?.is_none(),
             None => false,
         };
         if self.restored && (!enable || was_running) {
-            controller.state().await?.verify_selection(enable, if enable { &hostname } else { &[] })?;
+            controller
+                .state()
+                .await?
+                .verify_selection(enable, if enable { &hostname } else { &[] })?;
             if enable {
                 tokio::task::block_in_place(|| self.worker.launch.worker_ready())?;
             }
-            self.worker.publish(if enable { Health::LocalLinkHealthy } else { Health::Inactive });
+            self.worker.publish(if enable {
+                Health::LocalLinkHealthy
+            } else {
+                Health::Inactive
+            });
             return Ok(());
         }
-        ensure!(self.worker.recovery.claim(readiness), "guarded service MITM recovery attempts exhausted");
+        ensure!(
+            self.worker.recovery.claim(readiness),
+            "guarded service MITM recovery attempts exhausted"
+        );
         self.worker.publish(Health::Recovering);
         if enable && !was_running {
             self.worker.child = None;
@@ -195,27 +256,35 @@ impl ServiceRoute {
         controller.restore(credentials, &self.proof, &selection, worker).await?;
         self.restored = true;
         self.worker.recovery.activate(readiness);
-        self.worker.publish(if enable { Health::LocalLinkHealthy } else { Health::Inactive });
+        self.worker.publish(if enable {
+            Health::LocalLinkHealthy
+        } else {
+            Health::Inactive
+        });
         Ok(())
     }
 }
 
 pub(in crate::core::mitm) async fn monitor(readiness: u64) -> bool {
     let mut route = ROUTE.lock().await;
-    let Some(state) = route.as_mut() else { return false; };
+    let Some(state) = route.as_mut() else {
+        return false;
+    };
     let current = service::active_service_session().is_ok_and(|proof| Arc::ptr_eq(&proof, &state.proof));
     if state.worker.recovery.generation != Some(readiness) || !current {
         tokio::task::block_in_place(|| state.worker.stop());
         *route = None;
         return false;
     }
-    let result = async {
-        state.reconcile(readiness, &current_owner_credentials()?).await
-    };
+    let result = async { state.reconcile(readiness, &current_owner_credentials()?).await };
     match timeout(Duration::from_secs(20), result).await {
-        Ok(Ok(())) => { SERVICE_FAILURE.lock().take(); }
+        Ok(Ok(())) => {
+            SERVICE_FAILURE.lock().take();
+        }
         Ok(Err(error)) => report_service_failure(&error),
-        Err(error) => report_service_failure(&anyhow::Error::from(error).context("guarded service MITM recovery timed out")),
+        Err(error) => {
+            report_service_failure(&anyhow::Error::from(error).context("guarded service MITM recovery timed out"))
+        }
     }
     true
 }

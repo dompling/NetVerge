@@ -75,7 +75,11 @@ impl ProfileDeletePlan {
             let path = match super::workspace::resolve_profile_file_in_dir(&dir, None, file.as_str()) {
                 Ok(path) => path,
                 Err(error) => {
-                    logging!(warn, Type::Config, "Skipping invalid deleted profile path {file}: {error:#}");
+                    logging!(
+                        warn,
+                        Type::Config,
+                        "Skipping invalid deleted profile path {file}: {error:#}"
+                    );
                     continue;
                 }
             };
@@ -96,7 +100,11 @@ impl ProfileDeletePlan {
             })
             .await
             {
-                logging!(warn, Type::Config, "Failed to remove deleted profile workspace {uid}: {error:#}");
+                logging!(
+                    warn,
+                    Type::Config,
+                    "Failed to remove deleted profile workspace {uid}: {error:#}"
+                );
             }
         }
     }
@@ -151,7 +159,11 @@ impl IProfiles {
                             obsolete_flat = obsolete;
                         }
                         Err(err) => {
-                            logging!(error, Type::Config, "Failed to migrate flat profiles into workspaces: {err:#}");
+                            logging!(
+                                error,
+                                Type::Config,
+                                "Failed to migrate flat profiles into workspaces: {err:#}"
+                            );
                         }
                     }
                 }
@@ -257,9 +269,7 @@ impl IProfiles {
             items.push(item.to_owned());
         }
 
-        if became_current
-            && let Ok(profiles_dir) = dirs::app_profiles_dir()
-        {
+        if became_current && let Ok(profiles_dir) = dirs::app_profiles_dir() {
             let _ = super::workspace::sync_active_workspace(None, self, &profiles_dir);
         }
 
@@ -331,11 +341,7 @@ impl IProfiles {
                         } else {
                             format!("{uid}.yaml").into()
                         };
-                        let file = each
-                            .file
-                            .take()
-                            .or_else(|| item.file.take())
-                            .unwrap_or(default_file);
+                        let file = each.file.take().or_else(|| item.file.take()).unwrap_or(default_file);
 
                         each.file = Some(file.clone());
 
@@ -428,13 +434,7 @@ impl IProfiles {
         }
 
         self.items = Some(items);
-        Ok((
-            deleting_current,
-            ProfileDeletePlan {
-                files,
-                workspace_uids,
-            },
-        ))
+        Ok((deleting_current, ProfileDeletePlan { files, workspace_uids }))
     }
 
     /// 获取current指向的订阅内容

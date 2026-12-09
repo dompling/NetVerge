@@ -5,7 +5,12 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, io::Read, path::{Path, PathBuf}, sync::OnceLock};
+use std::{
+    collections::BTreeSet,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 use tokio::sync::Semaphore;
 
 pub(super) const FILE_NAME: &str = "netverge-mitm-config.yaml";
@@ -40,23 +45,36 @@ pub struct MitmConfigView {
 }
 
 pub(super) fn valid_policy(policy: &str) -> bool {
-    !policy.is_empty() && policy.len() <= 256 && policy.trim() == policy
+    !policy.is_empty()
+        && policy.len() <= 256
+        && policy.trim() == policy
         && !policy.chars().any(|c| c.is_control() || matches!(c, ',' | '(' | ')'))
-        && ![PROXY, RETURN, "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"].iter()
+        && ![PROXY, RETURN, "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]
+            .iter()
             .any(|name| policy.eq_ignore_ascii_case(name))
 }
 
 pub(super) fn validate_selection(selection: &MitmSettings) -> Result<()> {
-    ensure!(selection.hostname.len() <= 64 && selection.hostname.iter().all(|host| valid_host(host)),
-        "MITM requires at most 64 exact lowercase DNS hostnames");
-    ensure!(selection.hostname.iter().collect::<BTreeSet<_>>().len() == selection.hostname.len(),
-        "duplicate MITM hostname");
+    ensure!(
+        selection.hostname.len() <= 64 && selection.hostname.iter().all(|host| valid_host(host)),
+        "MITM requires at most 64 exact lowercase DNS hostnames"
+    );
+    ensure!(
+        selection.hostname.iter().collect::<BTreeSet<_>>().len() == selection.hostname.len(),
+        "duplicate MITM hostname"
+    );
     if let Some(policy) = selection.policy.as_deref() {
         ensure!(valid_policy(policy), "invalid MITM return policy");
     }
     if selection.enable {
-        ensure!(!selection.hostname.is_empty(), "enabled MITM requires at least one hostname");
-        ensure!(selection.policy.is_some(), "enabled MITM requires an explicit return policy");
+        ensure!(
+            !selection.hostname.is_empty(),
+            "enabled MITM requires at least one hostname"
+        );
+        ensure!(
+            selection.policy.is_some(),
+            "enabled MITM requires an explicit return policy"
+        );
     }
     Ok(())
 }
@@ -67,7 +85,10 @@ pub(super) fn digest(bytes: &[u8]) -> String {
 
 pub(super) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     let stat = std::fs::symlink_metadata(path)?;
-    ensure!(stat.is_file() && stat.len() <= MAX_YAML, "invalid MITM local configuration file");
+    ensure!(
+        stat.is_file() && stat.len() <= MAX_YAML,
+        "invalid MITM local configuration file"
+    );
     let mut file = std::fs::File::open(path)?.take(MAX_YAML + 1);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
@@ -77,8 +98,10 @@ pub(super) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
 
 fn decode_saved(bytes: &[u8], expected_bootstrap: &str) -> Result<MitmSettings> {
     let saved: Saved = serde_yaml_ng::from_slice(bytes).context("invalid saved MITM YAML")?;
-    ensure!(saved.bootstrap_sha256 == expected_bootstrap,
-        "MITM bootstrap changed; review the local configuration before restarting");
+    ensure!(
+        saved.bootstrap_sha256 == expected_bootstrap,
+        "MITM bootstrap changed; review the local configuration before restarting"
+    );
     validate_selection(&saved.mitm)?;
     Ok(saved.mitm)
 }
@@ -86,15 +109,21 @@ fn decode_saved(bytes: &[u8], expected_bootstrap: &str) -> Result<MitmSettings> 
 fn read_saved(boot: &Boot) -> Result<MitmSettings> {
     match read_bounded(&boot.saved_path) {
         Ok(bytes) => decode_saved(&bytes, &boot.bootstrap_sha256),
-        Err(err) if err.downcast_ref::<std::io::Error>()
-            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => Ok(boot.bootstrap.mitm.clone()),
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(boot.bootstrap.mitm.clone())
+        }
         Err(err) => Err(err),
     }
 }
 
 fn load_boot() -> Result<Boot> {
-    let path = PathBuf::from(std::env::var_os("NETVERGE_MITM_DEV_CONFIG")
-        .context("MITM developer bootstrap is not configured")?);
+    let path = PathBuf::from(
+        std::env::var_os("NETVERGE_MITM_DEV_CONFIG").context("MITM developer bootstrap is not configured")?,
+    );
     ensure!(path.is_absolute(), "NETVERGE_MITM_DEV_CONFIG must be an absolute path");
     let bytes = read_bounded(&path)?;
     let bootstrap: LocalConfig = serde_yaml_ng::from_slice(&bytes).context("invalid local MITM YAML")?;
@@ -136,7 +165,11 @@ fn policy_names(config: Option<&Mapping>) -> Vec<String> {
         for key in ["proxies", "proxy-groups"] {
             if let Some(items) = config.get(key).and_then(Value::as_sequence) {
                 for item in items {
-                    if let Some(name) = item.get("name").and_then(Value::as_str).filter(|name| valid_policy(name)) {
+                    if let Some(name) = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|name| valid_policy(name))
+                    {
                         names.insert(name.to_owned());
                     }
                 }
@@ -185,8 +218,12 @@ fn route_view(selection: Option<(MitmSettings, String)>) -> MitmConfigView {
         None => (None, None),
     };
     MitmConfigView {
-        available: active.is_some(), saved: active.clone(), active, revision,
-        restart_required: false, policies: Vec::new(),
+        available: active.is_some(),
+        saved: active.clone(),
+        active,
+        revision,
+        restart_required: false,
+        policies: Vec::new(),
     }
 }
 
@@ -196,15 +233,20 @@ pub(crate) async fn inspect() -> Result<MitmConfigView> {
     }
     if !cfg!(any(windows, target_os = "macos")) || !super::bootstrap_requested() {
         return Ok(MitmConfigView {
-            available: false, active: None, saved: None, revision: None,
-            restart_required: false, policies: Vec::new(),
+            available: false,
+            active: None,
+            saved: None,
+            revision: None,
+            restart_required: false,
+            policies: Vec::new(),
         });
     }
     let names = policies().await;
     tokio::task::spawn_blocking(move || {
         let boot = boot()?;
         product_view(boot, read_saved(boot)?, names)
-    }).await?
+    })
+    .await?
 }
 
 fn check_candidate(boot: &Boot, candidate: &MitmSettings, names: &[String]) -> Result<()> {
@@ -213,8 +255,10 @@ fn check_candidate(boot: &Boot, candidate: &MitmSettings, names: &[String]) -> R
         let mut proposed = boot.bootstrap.clone();
         proposed.mitm = candidate.clone();
         proposed.into_settings()?;
-        ensure!(candidate.policy.as_ref().is_some_and(|policy| names.contains(policy)),
-            "MITM return policy is not in the current applied profile");
+        ensure!(
+            candidate.policy.as_ref().is_some_and(|policy| names.contains(policy)),
+            "MITM return policy is not in the current applied profile"
+        );
     }
     Ok(())
 }
@@ -222,19 +266,28 @@ fn check_candidate(boot: &Boot, candidate: &MitmSettings, names: &[String]) -> R
 pub(crate) async fn save(expected_revision: String, candidate: MitmSettings) -> Result<Option<MitmConfigView>> {
     if super::route_runtime::requested() {
         let _permit = SAVE.try_acquire().context("MITM settings save already running")?;
-        return Ok(super::route_runtime::save(expected_revision, candidate).await?.map(|selection| route_view(Some(selection))));
+        return Ok(super::route_runtime::save(expected_revision, candidate)
+            .await?
+            .map(|selection| route_view(Some(selection))));
     }
-    ensure!(cfg!(any(windows, target_os = "macos")) && super::bootstrap_requested(),
-        "MITM developer bootstrap is not configured on this platform");
-    ensure!(super::ROUTING_INHERITANCE_READY || (!candidate.enable && candidate.policy.is_none()),
-        "MITM activation and fixed return policies are disabled until original routing inheritance is verified");
+    ensure!(
+        cfg!(any(windows, target_os = "macos")) && super::bootstrap_requested(),
+        "MITM developer bootstrap is not configured on this platform"
+    );
+    ensure!(
+        super::ROUTING_INHERITANCE_READY || (!candidate.enable && candidate.policy.is_none()),
+        "MITM activation and fixed return policies are disabled until original routing inheritance is verified"
+    );
     let _permit = SAVE.try_acquire().context("MITM settings save already running")?;
     let (boot, previous) = tokio::task::spawn_blocking(|| -> Result<_> {
         let boot = boot()?;
         Ok((boot, read_saved(boot)?))
-    }).await??;
-    ensure!(revision(&boot.bootstrap_sha256, &previous)? == expected_revision,
-        "MITM settings changed; refresh before saving");
+    })
+    .await??;
+    ensure!(
+        revision(&boot.bootstrap_sha256, &previous)? == expected_revision,
+        "MITM settings changed; refresh before saving"
+    );
     let names = policies().await;
     check_candidate(boot, &candidate, &names)?;
     if previous == candidate {
@@ -249,27 +302,35 @@ pub(crate) async fn save(expected_revision: String, candidate: MitmSettings) -> 
         candidate.policy.as_deref().unwrap_or("(none)"),
     );
     if super::ROUTING_INHERITANCE_READY {
-    let answer = rfd::AsyncMessageDialog::new()
-        .set_title("Save NetVerge MITM configuration")
-        .set_description(description)
-        .set_level(rfd::MessageLevel::Warning)
-        .set_buttons(rfd::MessageButtons::OkCancel)
-        .show().await;
-    if answer != rfd::MessageDialogResult::Ok {
-        return Ok(None);
-    }
+        let answer = rfd::AsyncMessageDialog::new()
+            .set_title("Save NetVerge MITM configuration")
+            .set_description(description)
+            .set_level(rfd::MessageLevel::Warning)
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show()
+            .await;
+        if answer != rfd::MessageDialogResult::Ok {
+            return Ok(None);
+        }
     }
     let names = policies().await;
     check_candidate(boot, &candidate, &names)?;
     let current = tokio::task::spawn_blocking(move || read_saved(boot)).await??;
-    ensure!(revision(&boot.bootstrap_sha256, &current)? == expected_revision,
-        "MITM settings changed while confirming; refresh before saving");
+    ensure!(
+        revision(&boot.bootstrap_sha256, &current)? == expected_revision,
+        "MITM settings changed while confirming; refresh before saving"
+    );
     let yaml = serde_yaml_ng::to_string(&Saved {
         bootstrap_sha256: boot.bootstrap_sha256.clone(),
         mitm: candidate.clone(),
     })?;
     ensure!(yaml.len() as u64 <= MAX_YAML, "MITM settings exceed size limit");
-    crate::utils::help::save_yaml_str_private(&boot.saved_path, &yaml, Some("# NetVerge local MITM configuration; apply on next application start")).await?;
+    crate::utils::help::save_yaml_str_private(
+        &boot.saved_path,
+        &yaml,
+        Some("# NetVerge local MITM configuration; apply on next application start"),
+    )
+    .await?;
     Ok(Some(product_view(boot, candidate, names)?))
 }
 
@@ -278,7 +339,11 @@ mod tests {
     use super::*;
 
     fn selection(enable: bool, hosts: &[&str], policy: Option<&str>) -> MitmSettings {
-        MitmSettings { enable, hostname: hosts.iter().map(|host| (*host).into()).collect(), policy: policy.map(str::to_owned) }
+        MitmSettings {
+            enable,
+            hostname: hosts.iter().map(|host| (*host).into()).collect(),
+            policy: policy.map(str::to_owned),
+        }
     }
 
     #[test]
@@ -300,7 +365,10 @@ mod tests {
     #[test]
     fn saved_scope_binds_bootstrap_and_rejects_runtime_injection() -> Result<()> {
         let selected = selection(true, &["a.test"], Some("DIRECT"));
-        let yaml = serde_yaml_ng::to_string(&Saved { bootstrap_sha256: "first".into(), mitm: selected.clone() })?;
+        let yaml = serde_yaml_ng::to_string(&Saved {
+            bootstrap_sha256: "first".into(),
+            mitm: selected.clone(),
+        })?;
         assert_eq!(decode_saved(yaml.as_bytes(), "first")?, selected);
         assert!(decode_saved(yaml.as_bytes(), "other").is_err());
         assert!(decode_saved(format!("{yaml}\nruntime: {{node: /tmp/evil}}").as_bytes(), "first").is_err());
@@ -315,7 +383,12 @@ mod tests {
             "mitm": {"enable": false},
             "runtime": {"node": path, "worker": path, "port": 18899, "return-port": 18900}
         }))?)?;
-        let boot = Boot { active: bootstrap.clone(), bootstrap, bootstrap_sha256: "first".into(), saved_path: PathBuf::new() };
+        let boot = Boot {
+            active: bootstrap.clone(),
+            bootstrap,
+            bootstrap_sha256: "first".into(),
+            saved_path: PathBuf::new(),
+        };
         let candidate = selection(true, &["a.test"], Some("DIRECT"));
         let names = vec!["DIRECT".into()];
         check_candidate(&boot, &candidate, &names)?;
@@ -332,8 +405,14 @@ mod tests {
 
     #[test]
     fn paused_product_view_never_exposes_legacy_enable_or_policy() -> Result<()> {
-        let bootstrap: LocalConfig = serde_yaml_ng::from_str("mitm: {enable: true, hostname: [a.test], policy: DIRECT}")?;
-        let boot = Boot { active: bootstrap.clone(), bootstrap, bootstrap_sha256: "first".into(), saved_path: PathBuf::new() };
+        let bootstrap: LocalConfig =
+            serde_yaml_ng::from_str("mitm: {enable: true, hostname: [a.test], policy: DIRECT}")?;
+        let boot = Boot {
+            active: bootstrap.clone(),
+            bootstrap,
+            bootstrap_sha256: "first".into(),
+            saved_path: PathBuf::new(),
+        };
         let saved = boot.bootstrap.mitm.clone();
         let expected = revision(&boot.bootstrap_sha256, &saved)?;
         let result = product_view(&boot, saved, vec!["DIRECT".into()])?;
@@ -349,7 +428,9 @@ mod tests {
 
     #[test]
     fn policy_choices_exclude_reserved_and_invalid_names() -> Result<()> {
-        let mapping: Mapping = serde_yaml_ng::from_str("proxies: [{name: node-a}, {name: NETVERGE-MITM}]\nproxy-groups: [{name: Work}, {name: 'bad,name'}]\n")?;
+        let mapping: Mapping = serde_yaml_ng::from_str(
+            "proxies: [{name: node-a}, {name: NETVERGE-MITM}]\nproxy-groups: [{name: Work}, {name: 'bad,name'}]\n",
+        )?;
         assert_eq!(policy_names(Some(&mapping)), vec!["DIRECT", "Work", "node-a"]);
         assert!(super::super::validate_backup_entry(FILE_NAME, None).is_err());
         Ok(())

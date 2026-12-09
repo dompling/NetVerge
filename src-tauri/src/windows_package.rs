@@ -16,9 +16,17 @@ impl ServiceIdentity<'_> {
             "Windows test package identifier does not match the selected build"
         );
         let (name, pipe, slug) = if test_build {
-            ("clash_verge_service_dev", r"\\.\pipe\clash-verge-service-dev", "clash-verge-service-dev")
+            (
+                "clash_verge_service_dev",
+                r"\\.\pipe\clash-verge-service-dev",
+                "clash-verge-service-dev",
+            )
         } else {
-            ("clash_verge_service", r"\\.\pipe\clash-verge-service", "clash-verge-service")
+            (
+                "clash_verge_service",
+                r"\\.\pipe\clash-verge-service",
+                "clash-verge-service",
+            )
         };
         ensure!(
             self.name == name && self.pipe == pipe && self.slug == slug,
@@ -62,9 +70,18 @@ mod tests {
         assert!(test.validate(true, product, false).is_err());
         assert!(stable.validate(false, TEST_ID, false).is_err());
         for mixed in [
-            ServiceIdentity { name: stable.name, ..test },
-            ServiceIdentity { pipe: stable.pipe, ..test },
-            ServiceIdentity { slug: stable.slug, ..test },
+            ServiceIdentity {
+                name: stable.name,
+                ..test
+            },
+            ServiceIdentity {
+                pipe: stable.pipe,
+                ..test
+            },
+            ServiceIdentity {
+                slug: stable.slug,
+                ..test
+            },
         ] {
             assert!(mixed.validate(true, TEST_ID, false).is_err());
         }

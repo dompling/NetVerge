@@ -2,36 +2,39 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sha2::{Digest, Sha256};
 use clash_verge_logging::{Type, logging};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
+use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{atomic::{AtomicBool, Ordering}, mpsc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
-pub(crate) mod trust;
-pub(crate) mod settings;
-pub(crate) mod rewrite;
-mod module_yaml;
-mod module_discovery;
-pub(crate) mod module_manifest;
-pub(crate) mod module_manager;
-mod url_regex;
-pub(crate) mod route_runtime;
-pub(crate) mod service_generation;
 mod control_http;
 mod controller_state;
+mod module_discovery;
+pub(crate) mod module_manager;
+pub(crate) mod module_manifest;
+mod module_yaml;
+pub(crate) mod rewrite;
+pub(crate) mod route_runtime;
+pub(crate) mod service_generation;
 #[cfg(windows)]
 pub(crate) mod service_pipe;
 #[cfg(all(windows, feature = "netverge-windows-test"))]
 mod service_restore;
+pub(crate) mod settings;
+pub(crate) mod trust;
+mod url_regex;
 
 const PROXY: &str = "NETVERGE-MITM";
 const RETURN: &str = "netverge-return";
@@ -79,7 +82,9 @@ pub(crate) fn status() -> MitmStatus {
     let current = crate::core::CoreManager::global().current_core_readiness_generation();
     let service_requested = route_runtime::service_requested();
     let mut status = status_from_snapshot(
-        &PUBLIC_STATE.lock(), current, development_requested() || route_runtime::requested() || service_requested,
+        &PUBLIC_STATE.lock(),
+        current,
+        development_requested() || route_runtime::requested() || service_requested,
     );
     status.service_mode_requested = service_requested.then_some(true);
     status.service_mode_next_start = route_runtime::service_preference();
@@ -152,7 +157,10 @@ impl LocalConfig {
             port: runtime.port,
             return_port: runtime.return_port,
             hosts: self.mitm.hostname,
-            policy: self.mitm.policy.context("enabled MITM requires an explicit return policy")?,
+            policy: self
+                .mitm
+                .policy
+                .context("enabled MITM requires an explicit return policy")?,
         };
         settings.validate()?;
         Ok(Some(settings))
@@ -209,8 +217,18 @@ impl Session {
     }
 
     fn start(&mut self, data: &Path) -> Result<()> {
-        let (mut child, ca) = start_worker(&self.settings, data, &self.password, &self.forward_password, &self.health_secret)?;
-        if self.ca.as_ref().is_some_and(|previous| previous.sha256_fingerprint != ca.sha256_fingerprint) {
+        let (mut child, ca) = start_worker(
+            &self.settings,
+            data,
+            &self.password,
+            &self.forward_password,
+            &self.health_secret,
+        )?;
+        if self
+            .ca
+            .as_ref()
+            .is_some_and(|previous| previous.sha256_fingerprint != ca.sha256_fingerprint)
+        {
             stop(&mut child);
             bail!("MITM CA changed within the running session; explicit app restart required");
         }
@@ -251,16 +269,30 @@ fn valid_host(host: &str) -> bool {
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         })
 }
 
 impl Settings {
     fn validate(&self) -> Result<()> {
-        ensure!(self.node.is_absolute() && self.worker.is_absolute(), "MITM executable and worker must use absolute paths");
-        ensure!(self.node.is_file() && self.worker.is_file(), "MITM executable or worker is missing");
-        ensure!(!self.hosts.is_empty() && self.hosts.len() <= 64 && self.hosts.iter().all(|host| valid_host(host)), "MITM requires exact lowercase DNS hostnames");
-        ensure!(self.port >= 1024 && self.return_port >= 1024 && self.port != self.return_port, "invalid MITM ports");
+        ensure!(
+            self.node.is_absolute() && self.worker.is_absolute(),
+            "MITM executable and worker must use absolute paths"
+        );
+        ensure!(
+            self.node.is_file() && self.worker.is_file(),
+            "MITM executable or worker is missing"
+        );
+        ensure!(
+            !self.hosts.is_empty() && self.hosts.len() <= 64 && self.hosts.iter().all(|host| valid_host(host)),
+            "MITM requires exact lowercase DNS hostnames"
+        );
+        ensure!(
+            self.port >= 1024 && self.return_port >= 1024 && self.port != self.return_port,
+            "invalid MITM ports"
+        );
         ensure!(settings::valid_policy(&self.policy), "invalid MITM return policy");
         Ok(())
     }
@@ -268,7 +300,12 @@ impl Settings {
 
 fn named(config: &Mapping, key: &str, name: &str) -> bool {
     config.get(key).and_then(Value::as_sequence).is_some_and(|items| {
-        items.iter().any(|item| item.as_mapping().and_then(|map| map.get("name")).and_then(Value::as_str) == Some(name))
+        items.iter().any(|item| {
+            item.as_mapping()
+                .and_then(|map| map.get("name"))
+                .and_then(Value::as_str)
+                == Some(name)
+        })
     })
 }
 
@@ -281,19 +318,47 @@ fn sequence(config: &mut Mapping, key: &str) -> Result<Vec<Value>> {
 }
 
 fn enabled_block(config: &Mapping, key: &str) -> bool {
-    config.get(key).and_then(Value::as_mapping).and_then(|map| map.get("enable")).and_then(Value::as_bool) == Some(true)
+    config
+        .get(key)
+        .and_then(Value::as_mapping)
+        .and_then(|map| map.get("enable"))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 fn overlay(config: &mut Mapping, settings: &Settings, password: &str, forward_password: &str) -> Result<()> {
-    ensure!(config.get("mode").and_then(Value::as_str).is_none_or(|mode| mode.eq_ignore_ascii_case("rule")), "MITM requires rule mode");
+    ensure!(
+        config
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_none_or(|mode| mode.eq_ignore_ascii_case("rule")),
+        "MITM requires rule mode"
+    );
     let dns = config.get("dns").and_then(Value::as_mapping);
-    ensure!(enabled_block(config, "dns") && dns.and_then(|map| map.get("enhanced-mode")).and_then(Value::as_str) == Some("fake-ip"), "MITM requires fake-ip DNS");
-    ensure!(!named(config, "proxies", PROXY) && !named(config, "proxy-groups", PROXY) && !named(config, "listeners", RETURN), "reserved MITM name already exists");
-    ensure!(settings.policy == "DIRECT" || named(config, "proxy-groups", &settings.policy) || named(config, "proxies", &settings.policy), "MITM return policy does not exist in the current profile");
+    ensure!(
+        enabled_block(config, "dns")
+            && dns.and_then(|map| map.get("enhanced-mode")).and_then(Value::as_str) == Some("fake-ip"),
+        "MITM requires fake-ip DNS"
+    );
+    ensure!(
+        !named(config, "proxies", PROXY)
+            && !named(config, "proxy-groups", PROXY)
+            && !named(config, "listeners", RETURN),
+        "reserved MITM name already exists"
+    );
+    ensure!(
+        settings.policy == "DIRECT"
+            || named(config, "proxy-groups", &settings.policy)
+            || named(config, "proxies", &settings.policy),
+        "MITM return policy does not exist in the current profile"
+    );
 
     for key in ["mixed-port", "port", "socks-port", "redir-port", "tproxy-port"] {
         if let Some(port) = config.get(key).and_then(Value::as_u64) {
-            ensure!(port != u64::from(settings.port) && port != u64::from(settings.return_port), "MITM port conflicts with {key}");
+            ensure!(
+                port != u64::from(settings.port) && port != u64::from(settings.return_port),
+                "MITM port conflicts with {key}"
+            );
         }
     }
 
@@ -309,13 +374,21 @@ fn overlay(config: &mut Mapping, settings: &Settings, password: &str, forward_pa
     }))?);
     let mut rules = Vec::new();
     for host in &settings.hosts {
-        rules.push(Value::from(format!("AND,((IN-NAME,{RETURN}),(DOMAIN,{host}),(NETWORK,TCP),(DST-PORT,443)),{}", settings.policy)));
+        rules.push(Value::from(format!(
+            "AND,((IN-NAME,{RETURN}),(DOMAIN,{host}),(NETWORK,TCP),(DST-PORT,443)),{}",
+            settings.policy
+        )));
     }
     // Only the fixed local diagnostic listener may be reached through this exception.
-    rules.push(Value::from(format!("AND,((IN-NAME,{RETURN}),(IP-CIDR,127.0.0.1/32),(NETWORK,TCP),(DST-PORT,{})),DIRECT", settings.port)));
+    rules.push(Value::from(format!(
+        "AND,((IN-NAME,{RETURN}),(IP-CIDR,127.0.0.1/32),(NETWORK,TCP),(DST-PORT,{})),DIRECT",
+        settings.port
+    )));
     rules.push(Value::from(format!("IN-NAME,{RETURN},REJECT")));
     for host in &settings.hosts {
-        rules.push(Value::from(format!("AND,((IN-TYPE,TUN),(DOMAIN,{host}),(NETWORK,TCP),(DST-PORT,443)),{PROXY}")));
+        rules.push(Value::from(format!(
+            "AND,((IN-TYPE,TUN),(DOMAIN,{host}),(NETWORK,TCP),(DST-PORT,443)),{PROXY}"
+        )));
     }
     rules.extend(original_rules);
     config.insert("proxies".into(), Value::Sequence(proxies));
@@ -330,7 +403,9 @@ fn public_ca_from_der(encoded: &str) -> Result<MitmPublicCa> {
     ensure!(!der.is_empty() && der.len() <= 16384, "invalid MITM CA size");
     // Parse the certificate without installing it into any system or TLS trust store.
     let mut parsed = rustls::RootCertStore::empty();
-    parsed.add(rustls::pki_types::CertificateDer::from(der.clone())).context("invalid MITM public CA")?;
+    parsed
+        .add(rustls::pki_types::CertificateDer::from(der.clone()))
+        .context("invalid MITM public CA")?;
     let sha256_fingerprint: String = Sha256::digest(&der).iter().map(|byte| format!("{byte:02x}")).collect();
     let encoded = STANDARD.encode(der);
     let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
@@ -339,16 +414,23 @@ fn public_ca_from_der(encoded: &str) -> Result<MitmPublicCa> {
         pem.push('\n');
     }
     pem.push_str("-----END CERTIFICATE-----\n");
-    Ok(MitmPublicCa { sha256_fingerprint, pem })
+    Ok(MitmPublicCa {
+        sha256_fingerprint,
+        pem,
+    })
 }
 
 // Redact only the reserved adapter entries, never modify the applied mapping.
 pub(crate) fn redact_runtime_for_ipc(config: &mut Mapping) {
     for (key, name) in [("proxies", PROXY), ("listeners", RETURN)] {
-        let Some(Value::Sequence(items)) = config.get_mut(key) else { continue };
+        let Some(Value::Sequence(items)) = config.get_mut(key) else {
+            continue;
+        };
         for item in items {
             let Some(map) = item.as_mapping_mut() else { continue };
-            if map.get("name").and_then(Value::as_str) != Some(name) { continue; }
+            if map.get("name").and_then(Value::as_str) != Some(name) {
+                continue;
+            }
             map.remove("password");
             if let Some(Value::Sequence(users)) = map.get_mut("users") {
                 for user in users {
@@ -362,8 +444,21 @@ pub(crate) fn redact_runtime_for_ipc(config: &mut Mapping) {
 }
 
 pub(crate) fn validate_backup_entry(name: &str, unix_mode: Option<u32>) -> Result<()> {
-    ensure!(!name.split(['/', '\\']).any(|part| part.trim_end_matches([' ', '.']).split(':').next().is_some_and(|part| part.eq_ignore_ascii_case("netverge-mitm-dev") || part.eq_ignore_ascii_case(settings::FILE_NAME))), "backup may not contain MITM private data");
-    ensure!(!unix_mode.is_some_and(|mode| mode & 0o170000 == 0o120000), "backup may not contain symbolic links");
+    ensure!(
+        !name
+            .split(['/', '\\'])
+            .any(|part| part
+                .trim_end_matches([' ', '.'])
+                .split(':')
+                .next()
+                .is_some_and(|part| part.eq_ignore_ascii_case("netverge-mitm-dev")
+                    || part.eq_ignore_ascii_case(settings::FILE_NAME))),
+        "backup may not contain MITM private data"
+    );
+    ensure!(
+        !unix_mode.is_some_and(|mode| mode & 0o170000 == 0o120000),
+        "backup may not contain symbolic links"
+    );
     Ok(())
 }
 
@@ -372,7 +467,13 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn start_worker(settings: &Settings, data: &Path, password: &str, forward_password: &str, health_secret: &str) -> Result<(Child, MitmPublicCa)> {
+fn start_worker(
+    settings: &Settings,
+    data: &Path,
+    password: &str,
+    forward_password: &str,
+    health_secret: &str,
+) -> Result<(Child, MitmPublicCa)> {
     let payload = serde_json::json!({
         "dataDir": data, "port": settings.port, "returnPort": settings.return_port,
         "hosts": settings.hosts, "password": password, "forwardPassword": forward_password, "targetPort": 443, "healthSecret": health_secret
@@ -380,12 +481,22 @@ fn start_worker(settings: &Settings, data: &Path, password: &str, forward_passwo
     start_worker_payload(&settings.node, &settings.worker, data, &payload)
 }
 
-fn start_worker_payload(node: &Path, worker: &Path, data: &Path, payload: &serde_json::Value) -> Result<(Child, MitmPublicCa)> {
+fn start_worker_payload(
+    node: &Path,
+    worker: &Path,
+    data: &Path,
+    payload: &serde_json::Value,
+) -> Result<(Child, MitmPublicCa)> {
     start_worker_payload_with_bridge(node, worker, data, payload, None)
 }
 
-fn start_worker_payload_with_bridge(node: &Path, worker: &Path, data: &Path, payload: &serde_json::Value,
-    bridge: Option<module_manager::script_bridge::Bridge>) -> Result<(Child, MitmPublicCa)> {
+fn start_worker_payload_with_bridge(
+    node: &Path,
+    worker: &Path,
+    data: &Path,
+    payload: &serde_json::Value,
+    bridge: Option<module_manager::script_bridge::Bridge>,
+) -> Result<(Child, MitmPublicCa)> {
     use module_manager::script_bridge::{MAX_FRAME, PREFIX};
     std::fs::create_dir_all(data)?;
     #[cfg(unix)]
@@ -394,7 +505,11 @@ fn start_worker_payload_with_bridge(node: &Path, worker: &Path, data: &Path, pay
         std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700))?;
     }
     let mut command = Command::new(node);
-    command.arg(worker).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command
+        .arg(worker)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -402,13 +517,27 @@ fn start_worker_payload_with_bridge(node: &Path, worker: &Path, data: &Path, pay
     }
     for (key, _) in std::env::vars_os() {
         let normalized = key.to_string_lossy().to_ascii_uppercase();
-        if normalized.starts_with("WHISTLE_") || normalized.starts_with("PFORK_")
-            || matches!(normalized.as_str(), "NODE_OPTIONS" | "NODE_PATH" | "NODE_TLS_REJECT_UNAUTHORIZED" | "NODE_EXTRA_CA_CERTS" | "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY")
+        if normalized.starts_with("WHISTLE_")
+            || normalized.starts_with("PFORK_")
+            || matches!(
+                normalized.as_str(),
+                "NODE_OPTIONS"
+                    | "NODE_PATH"
+                    | "NODE_TLS_REJECT_UNAUTHORIZED"
+                    | "NODE_EXTRA_CA_CERTS"
+                    | "HTTP_PROXY"
+                    | "HTTPS_PROXY"
+                    | "ALL_PROXY"
+                    | "NO_PROXY"
+            )
         {
             command.env_remove(key);
         }
     }
-    command.env("HOME", data).env("USERPROFILE", data).env("NETVERGE_MITM_WORKER_CONFIG", payload.to_string());
+    command
+        .env("HOME", data)
+        .env("USERPROFILE", data)
+        .env("NETVERGE_MITM_WORKER_CONFIG", payload.to_string());
     let mut child = command.spawn().context("failed to start MITM worker")?;
     let Some(stdout) = child.stdout.take() else {
         stop(&mut child);
@@ -433,18 +562,34 @@ fn start_worker_payload_with_bridge(node: &Path, worker: &Path, data: &Path, pay
             if !matches!(read, Ok(n) if n > 0 && n < max) || line.last() != Some(&b'\n') {
                 break;
             }
-            let Some(raw) = line.strip_suffix(b"\n") else { break; };
+            let Some(raw) = line.strip_suffix(b"\n") else {
+                break;
+            };
             if let Some(frame) = raw.strip_prefix(PREFIX.as_bytes()) {
-                let (Some(bridge), Some(input)) = (bridge.as_mut(), bridge_input.as_mut()) else { break; };
-                let Ok(answer) = bridge.receive(frame) else { break; };
-                if input.write_all(PREFIX.as_bytes()).and_then(|_| input.write_all(&answer))
-                    .and_then(|_| input.write_all(b"\n")).and_then(|_| input.flush()).is_err() { break; }
+                let (Some(bridge), Some(input)) = (bridge.as_mut(), bridge_input.as_mut()) else {
+                    break;
+                };
+                let Ok(answer) = bridge.receive(frame) else {
+                    break;
+                };
+                if input
+                    .write_all(PREFIX.as_bytes())
+                    .and_then(|_| input.write_all(&answer))
+                    .and_then(|_| input.write_all(b"\n"))
+                    .and_then(|_| input.flush())
+                    .is_err()
+                {
+                    break;
+                }
                 continue;
             }
             if !ready && let Some(encoded) = raw.strip_prefix(b"NETVERGE_MITM_READY ") {
                 ready = true;
-                let _ = tx.send(std::str::from_utf8(encoded).map_err(anyhow::Error::from)
-                    .and_then(|encoded| public_ca_from_der(encoded.trim_end_matches('\r'))));
+                let _ = tx.send(
+                    std::str::from_utf8(encoded)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|encoded| public_ca_from_der(encoded.trim_end_matches('\r'))),
+                );
             }
         }
         // Closing the owned stdin causes the worker to exit on EOF.
@@ -464,9 +609,17 @@ fn start_worker_payload_with_bridge(node: &Path, worker: &Path, data: &Path, pay
 // The Core's existing validation/application lifecycle owns the external effect.
 fn plan_overlay(mut config: Mapping, settings: Option<Settings>, state: &mut Option<Session>) -> Result<Mapping> {
     if let Some(session) = state.as_ref() {
-        ensure!(settings.as_ref() == Some(&session.settings), "restart NetVerge to change MITM development settings");
+        ensure!(
+            settings.as_ref() == Some(&session.settings),
+            "restart NetVerge to change MITM development settings"
+        );
     }
-    ensure!(!named(&config, "proxies", PROXY) && !named(&config, "proxy-groups", PROXY) && !named(&config, "listeners", RETURN), "reserved MITM name already exists");
+    ensure!(
+        !named(&config, "proxies", PROXY)
+            && !named(&config, "proxy-groups", PROXY)
+            && !named(&config, "listeners", RETURN),
+        "reserved MITM name already exists"
+    );
     let Some(settings) = settings else {
         return Ok(config);
     };
@@ -480,7 +633,17 @@ fn plan_overlay(mut config: Mapping, settings: Option<Settings>, state: &mut Opt
     let password = nanoid::nanoid!(32);
     let forward_password = nanoid::nanoid!(32);
     overlay(&mut config, &settings, &password, &forward_password)?;
-    *state = Some(Session { settings, child: None, password, forward_password, recovery: RecoveryBudget::default(), health_secret: nanoid::nanoid!(32), health: Health::Inactive, ca: None, publish: false });
+    *state = Some(Session {
+        settings,
+        child: None,
+        password,
+        forward_password,
+        recovery: RecoveryBudget::default(),
+        health_secret: nanoid::nanoid!(32),
+        health: Health::Inactive,
+        ca: None,
+        publish: false,
+    });
     Ok(config)
 }
 
@@ -512,7 +675,8 @@ pub(crate) async fn prepare(mut config: Mapping) -> Result<Mapping> {
             session.publish = true;
         }
         Ok(planned)
-    }).await?
+    })
+    .await?
 }
 
 fn runtime_has_overlay(config: &Mapping) -> bool {
@@ -521,12 +685,23 @@ fn runtime_has_overlay(config: &Mapping) -> bool {
 
 pub(crate) async fn runtime_requests_mitm() -> bool {
     development_requested()
-        && crate::config::Config::runtime().await.latest_arc().config.as_ref().is_some_and(runtime_has_overlay)
+        && crate::config::Config::runtime()
+            .await
+            .latest_arc()
+            .config
+            .as_ref()
+            .is_some_and(runtime_has_overlay)
 }
 
 fn validate_runtime(config: &Mapping, session: &Session) -> Result<()> {
     ensure!(enabled_block(config, "tun"), "MITM runtime requires TUN");
-    ensure!(config.get("mode").and_then(Value::as_str).is_none_or(|mode| mode.eq_ignore_ascii_case("rule")), "MITM runtime requires rule mode");
+    ensure!(
+        config
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_none_or(|mode| mode.eq_ignore_ascii_case("rule")),
+        "MITM runtime requires rule mode"
+    );
     // Require the exact generated entries and rule prefix. Direct runtime
     // patches must not silently change the authenticated worker's route.
     let mut expected = config.clone();
@@ -540,9 +715,17 @@ fn validate_runtime(config: &Mapping, session: &Session) -> Result<()> {
     ensure!(rules.len() >= prefix_len, "MITM rule prefix is missing");
     drop(rules.drain(..prefix_len));
     expected.insert("rules".into(), Value::Sequence(rules));
-    overlay(&mut expected, &session.settings, &session.password, &session.forward_password)?;
+    overlay(
+        &mut expected,
+        &session.settings,
+        &session.password,
+        &session.forward_password,
+    )?;
     for key in ["proxies", "listeners", "rules"] {
-        ensure!(expected.get(key) == config.get(key), "MITM runtime {key} changed after planning");
+        ensure!(
+            expected.get(key) == config.get(key),
+            "MITM runtime {key} changed after planning"
+        );
     }
     Ok(())
 }
@@ -553,11 +736,19 @@ pub(crate) async fn ensure_runtime_worker() -> Result<()> {
         // Never start a stale generated fixed-return overlay when the route
         // inheritance gate is closed, even if a previous runtime is reused.
         let runtime = crate::config::Config::runtime().await.latest_arc();
-        ensure!(!runtime.config.as_ref().is_some_and(runtime_has_overlay), "stale MITM overlay; regenerate normal profile before starting the core");
+        ensure!(
+            !runtime.config.as_ref().is_some_and(runtime_has_overlay),
+            "stale MITM overlay; regenerate normal profile before starting the core"
+        );
         return Ok(());
     }
     let runtime = crate::config::Config::runtime().await.latest_arc();
-    let Some(config) = runtime.config.as_ref().filter(|config| runtime_has_overlay(config)).cloned() else {
+    let Some(config) = runtime
+        .config
+        .as_ref()
+        .filter(|config| runtime_has_overlay(config))
+        .cloned()
+    else {
         return Ok(());
     };
     drop(runtime);
@@ -577,7 +768,8 @@ pub(crate) async fn ensure_runtime_worker() -> Result<()> {
             session.set_health(Health::Failed);
         }
         result
-    }).await?
+    })
+    .await?
 }
 
 // The caller holds CoreManager.lifecycle_lock and has confirmed application.
@@ -601,7 +793,9 @@ pub(crate) async fn record_applied_runtime(generation: Option<u64>) {
         session.recovery.activate(generation);
         session.set_health(Health::Checking);
         true
-    }).await.unwrap_or(false);
+    })
+    .await
+    .unwrap_or(false);
     if activated {
         start_monitor();
     }
@@ -661,7 +855,10 @@ fn probe_local_link(session: &Session) -> Result<()> {
     stream.set_write_timeout(Some(Duration::from_millis(500)))?;
     let auth = STANDARD.encode(format!("netverge:{}", session.forward_password));
     let proof = health_proof(&session.health_secret, "forward-request", &nonce);
-    write!(stream, "GET /__netverge_health/{nonce} HTTP/1.1\r\nHost: {authority}\r\nProxy-Authorization: Basic {auth}\r\nX-NetVerge-Proof: {proof}\r\nConnection: close\r\n\r\n")?;
+    write!(
+        stream,
+        "GET /__netverge_health/{nonce} HTTP/1.1\r\nHost: {authority}\r\nProxy-Authorization: Basic {auth}\r\nX-NetVerge-Proof: {proof}\r\nConnection: close\r\n\r\n"
+    )?;
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut received = Vec::new();
     let mut buf = [0u8; 512];
@@ -677,9 +874,17 @@ fn probe_local_link(session: &Session) -> Result<()> {
         ensure!(received.len() <= 1024, "MITM diagnostic response too large");
     }
     let response = std::str::from_utf8(&received)?;
-    let (headers, body) = response.split_once("\r\n\r\n").context("invalid MITM diagnostic response")?;
-    ensure!(headers.starts_with("HTTP/1.1 200 ") || headers.starts_with("HTTP/1.0 200 "), "MITM diagnostic rejected");
-    ensure!(body == health_proof(&session.health_secret, "forward-response", &nonce), "MITM diagnostic proof mismatch");
+    let (headers, body) = response
+        .split_once("\r\n\r\n")
+        .context("invalid MITM diagnostic response")?;
+    ensure!(
+        headers.starts_with("HTTP/1.1 200 ") || headers.starts_with("HTTP/1.0 200 "),
+        "MITM diagnostic rejected"
+    );
+    ensure!(
+        body == health_proof(&session.health_secret, "forward-response", &nonce),
+        "MITM diagnostic proof mismatch"
+    );
     Ok(())
 }
 
@@ -698,7 +903,11 @@ fn recover_session(session: &mut Session, generation: u64, data: &Path) {
     if let Some(child) = session.child.as_mut() {
         match child.try_wait() {
             Ok(None) => {
-                let health = if probe_local_link(session).is_ok() { Health::LocalLinkHealthy } else { Health::Degraded };
+                let health = if probe_local_link(session).is_ok() {
+                    Health::LocalLinkHealthy
+                } else {
+                    Health::Degraded
+                };
                 session.set_health(health);
                 // A failed round trip does not identify which engine is at fault.
                 // Do not terminate a running child or silently change routing.
@@ -717,12 +926,24 @@ fn recover_session(session: &mut Session, generation: u64, data: &Path) {
     }
     session.set_health(Health::Recovering);
     let attempt = session.recovery.attempts;
-    logging!(warn, Type::Core, "MITM worker exited; recovery attempt {attempt}/{MAX_RECOVERY_ATTEMPTS}");
+    logging!(
+        warn,
+        Type::Core,
+        "MITM worker exited; recovery attempt {attempt}/{MAX_RECOVERY_ATTEMPTS}"
+    );
     match session.start(data) {
         Ok(()) => {}
         Err(_) => {
-            session.set_health(if attempt == MAX_RECOVERY_ATTEMPTS { Health::Failed } else { Health::Degraded });
-            logging!(warn, Type::Core, "MITM worker recovery failed ({attempt}/{MAX_RECOVERY_ATTEMPTS})");
+            session.set_health(if attempt == MAX_RECOVERY_ATTEMPTS {
+                Health::Failed
+            } else {
+                Health::Degraded
+            });
+            logging!(
+                warn,
+                Type::Core,
+                "MITM worker recovery failed ({attempt}/{MAX_RECOVERY_ATTEMPTS})"
+            );
         }
     }
 }
@@ -743,7 +964,8 @@ pub(crate) async fn stop_worker() {
                 stop(&mut child);
             }
         }
-    }).await;
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -758,20 +980,42 @@ mod tests {
 
     #[test]
     fn overlay_preserves_original_rules_and_scopes_interception() -> Result<()> {
-        let mut config: Mapping = serde_yaml_ng::from_str("mode: rule\ndns: {enable: true, enhanced-mode: fake-ip}\nproxy-groups: [{name: Work}]\nrules: ['MATCH,Work']\n")?;
+        let mut config: Mapping = serde_yaml_ng::from_str(
+            "mode: rule\ndns: {enable: true, enhanced-mode: fake-ip}\nproxy-groups: [{name: Work}]\nrules: ['MATCH,Work']\n",
+        )?;
         let settings = Settings {
-            node: PathBuf::new(), worker: PathBuf::new(), hosts: vec!["example.test".into()],
-            port: 18899, return_port: 18900, policy: "Work".into(),
+            node: PathBuf::new(),
+            worker: PathBuf::new(),
+            hosts: vec!["example.test".into()],
+            port: 18899,
+            return_port: 18900,
+            policy: "Work".into(),
         };
         overlay(&mut config, &settings, "test-password", "forward-password")?;
-        let proxy = config.get("proxies").and_then(Value::as_sequence).and_then(|items| items.last()).context("proxy missing")?;
+        let proxy = config
+            .get("proxies")
+            .and_then(Value::as_sequence)
+            .and_then(|items| items.last())
+            .context("proxy missing")?;
         assert_eq!(proxy.get("password").and_then(Value::as_str), Some("forward-password"));
-        let rules = config.get("rules").and_then(Value::as_sequence).context("rules missing")?;
+        let rules = config
+            .get("rules")
+            .and_then(Value::as_sequence)
+            .context("rules missing")?;
         assert_eq!(rules.len(), 5);
-        assert_eq!(rules[0].as_str(), Some("AND,((IN-NAME,netverge-return),(DOMAIN,example.test),(NETWORK,TCP),(DST-PORT,443)),Work"));
-        assert_eq!(rules[1].as_str(), Some("AND,((IN-NAME,netverge-return),(IP-CIDR,127.0.0.1/32),(NETWORK,TCP),(DST-PORT,18899)),DIRECT"));
+        assert_eq!(
+            rules[0].as_str(),
+            Some("AND,((IN-NAME,netverge-return),(DOMAIN,example.test),(NETWORK,TCP),(DST-PORT,443)),Work")
+        );
+        assert_eq!(
+            rules[1].as_str(),
+            Some("AND,((IN-NAME,netverge-return),(IP-CIDR,127.0.0.1/32),(NETWORK,TCP),(DST-PORT,18899)),DIRECT")
+        );
         assert_eq!(rules[2].as_str(), Some("IN-NAME,netverge-return,REJECT"));
-        assert_eq!(rules[3].as_str(), Some("AND,((IN-TYPE,TUN),(DOMAIN,example.test),(NETWORK,TCP),(DST-PORT,443)),NETVERGE-MITM"));
+        assert_eq!(
+            rules[3].as_str(),
+            Some("AND,((IN-TYPE,TUN),(DOMAIN,example.test),(NETWORK,TCP),(DST-PORT,443)),NETVERGE-MITM")
+        );
         assert_eq!(rules[4].as_str(), Some("MATCH,Work"));
         Ok(())
     }
@@ -784,7 +1028,9 @@ mod tests {
             "runtime": {"node": path, "worker": path, "port": 18899, "return-port": 18900}
         }))?;
         let settings = serde_yaml_ng::from_str::<LocalConfig>(&yaml)?.into_settings()?;
-        let config: Mapping = serde_yaml_ng::from_str("mode: rule\ntun: {enable: true}\ndns: {enable: true, enhanced-mode: fake-ip}\nrules: ['MATCH,DIRECT']\n")?;
+        let config: Mapping = serde_yaml_ng::from_str(
+            "mode: rule\ntun: {enable: true}\ndns: {enable: true, enhanced-mode: fake-ip}\nrules: ['MATCH,DIRECT']\n",
+        )?;
         let mut state = None;
         let first = plan_overlay(config.clone(), settings.clone(), &mut state)?;
         let second = plan_overlay(config, settings, &mut state)?;
@@ -802,7 +1048,9 @@ mod tests {
         assert!(validate_runtime(&altered, session).is_err());
         let disabled: LocalConfig = serde_yaml_ng::from_str("mitm: {enable: false}")?;
         assert!(disabled.into_settings()?.is_none());
-        assert!(serde_yaml_ng::from_str::<LocalConfig>("mitm: {enable: true, hostname: [], unexpected: true}").is_err());
+        assert!(
+            serde_yaml_ng::from_str::<LocalConfig>("mitm: {enable: true, hostname: [], unexpected: true}").is_err()
+        );
         Ok(())
     }
 
@@ -828,9 +1076,18 @@ mod tests {
         let nonce = "nonce";
         let secret = "test-secret";
         assert_eq!(health_proof(secret, "forward-request", nonce).len(), 64);
-        assert_ne!(health_proof(secret, "forward-request", nonce), health_proof(secret, "return-request", nonce));
-        assert_ne!(health_proof(secret, "forward-response", nonce), health_proof(secret, "forward-response", "another"));
-        assert_ne!(health_proof(secret, "forward-response", nonce), health_proof("another", "forward-response", nonce));
+        assert_ne!(
+            health_proof(secret, "forward-request", nonce),
+            health_proof(secret, "return-request", nonce)
+        );
+        assert_ne!(
+            health_proof(secret, "forward-response", nonce),
+            health_proof(secret, "forward-response", "another")
+        );
+        assert_ne!(
+            health_proof(secret, "forward-response", nonce),
+            health_proof("another", "forward-response", nonce)
+        );
     }
 
     #[cfg(unix)]
@@ -839,7 +1096,10 @@ mod tests {
         // Exercise the real process spawning and recovery path, without TUN or
         // a real profile. The separate Node lab exercises actual Mihomo/Whistle.
         let node = Command::new("node").args(["-p", "process.execPath"]).output()?;
-        ensure!(node.status.success(), "Node is required for the supervisor integration test");
+        ensure!(
+            node.status.success(),
+            "Node is required for the supervisor integration test"
+        );
         let node = PathBuf::from(std::str::from_utf8(&node.stdout)?.trim());
         let data = std::env::temp_dir().join(format!("netverge-supervisor-{}", nanoid::nanoid!(12)));
         std::fs::create_dir_all(&data)?;
@@ -849,18 +1109,32 @@ mod tests {
         // Use a config file rather than OpenSSL's newer -addext flag:
         // macOS may provide LibreSSL instead of OpenSSL.
         let cert_config = data.join("fixture.cnf");
-        std::fs::write(&cert_config, "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ca_ext\n[dn]\nCN=NetVerge test CA\n[ca_ext]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")?;
+        std::fs::write(
+            &cert_config,
+            "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ca_ext\n[dn]\nCN=NetVerge test CA\n[ca_ext]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n",
+        )?;
         let output = Command::new("openssl")
             .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config"])
-            .arg(&cert_config).args(["-outform", "DER", "-out"])
-            .arg(&cert_path).arg("-keyout").arg(&key_path).output()?;
+            .arg(&cert_config)
+            .args(["-outform", "DER", "-out"])
+            .arg(&cert_path)
+            .arg("-keyout")
+            .arg(&key_path)
+            .output()?;
         ensure!(output.status.success(), "OpenSSL test certificate generation failed");
         let encoded = STANDARD.encode(std::fs::read(&cert_path)?);
-        std::fs::write(&script, format!("process.stdin.resume(); process.stdout.write('NETVERGE_MITM_READY {encoded}\\n');"))?;
+        std::fs::write(
+            &script,
+            format!("process.stdin.resume(); process.stdout.write('NETVERGE_MITM_READY {encoded}\\n');"),
+        )?;
         let mut session = Session {
             settings: Settings {
-                node, worker: script, hosts: vec!["example.test".into()],
-                port: 18899, return_port: 18900, policy: "DIRECT".into(),
+                node,
+                worker: script,
+                hosts: vec!["example.test".into()],
+                port: 18899,
+                return_port: 18900,
+                policy: "DIRECT".into(),
             },
             child: None,
             password: nanoid::nanoid!(32),
@@ -883,11 +1157,25 @@ mod tests {
             session.recovery.activate(42);
             recover_session(&mut session, 41, &data);
             assert_eq!(session.recovery.attempts, 0);
-            assert!(session.child.as_mut().context("old child missing")?.try_wait()?.is_some());
+            assert!(
+                session
+                    .child
+                    .as_mut()
+                    .context("old child missing")?
+                    .try_wait()?
+                    .is_some()
+            );
             recover_session(&mut session, 42, &data);
             assert_eq!(session.recovery.attempts, 1);
             assert_eq!(session.health, Health::Checking);
-            assert!(session.child.as_mut().context("replacement child missing")?.try_wait()?.is_none());
+            assert!(
+                session
+                    .child
+                    .as_mut()
+                    .context("replacement child missing")?
+                    .try_wait()?
+                    .is_none()
+            );
             Ok(())
         })();
         if let Some(mut child) = session.child.take() {
@@ -903,7 +1191,9 @@ mod tests {
     fn public_ca_and_runtime_redaction_reject_private_material() -> Result<()> {
         assert!(public_ca_from_der("not-base64").is_err());
         assert!(public_ca_from_der(&STANDARD.encode(b"not a certificate")).is_err());
-        let mut config: Mapping = serde_yaml_ng::from_str("proxies: [{name: NETVERGE-MITM, password: internal-secret}, {name: Work, password: user-secret}]\nlisteners: [{name: netverge-return, users: [{username: netverge, password: return-secret}]}]\n")?;
+        let mut config: Mapping = serde_yaml_ng::from_str(
+            "proxies: [{name: NETVERGE-MITM, password: internal-secret}, {name: Work, password: user-secret}]\nlisteners: [{name: netverge-return, users: [{username: netverge, password: return-secret}]}]\n",
+        )?;
         let original = config.clone();
         redact_runtime_for_ipc(&mut config);
         let redacted = serde_yaml_ng::to_string(&config)?;
@@ -921,7 +1211,10 @@ mod tests {
     #[test]
     fn public_status_does_not_report_an_old_core_as_healthy() -> Result<()> {
         let snapshot = PublicState {
-            health: Health::LocalLinkHealthy, generation: Some(42), attempts: 1, ca: None,
+            health: Health::LocalLinkHealthy,
+            generation: Some(42),
+            attempts: 1,
+            ca: None,
         };
         let current = status_from_snapshot(&snapshot, Some(42), true);
         assert_eq!(current.state, Health::LocalLinkHealthy);
@@ -951,7 +1244,8 @@ mod tests {
             assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
             assert_eq!(std::fs::read_to_string(&path)?, "private: true");
             Ok::<(), anyhow::Error>(())
-        }.await;
+        }
+        .await;
         let cleanup = std::fs::remove_dir_all(dir);
         result?;
         cleanup?;

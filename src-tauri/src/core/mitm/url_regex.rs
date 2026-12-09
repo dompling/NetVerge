@@ -12,7 +12,11 @@ struct RegexParser<'a> {
 
 impl RegexParser<'_> {
     const fn peek(&self) -> Option<u8> {
-        if self.pos < self.bytes.len() { Some(self.bytes[self.pos]) } else { None }
+        if self.pos < self.bytes.len() {
+            Some(self.bytes[self.pos])
+        } else {
+            None
+        }
     }
 
     fn next_byte(&mut self) -> Result<u8> {
@@ -77,7 +81,10 @@ impl RegexParser<'_> {
             }
             b'\\' => {
                 let esc = self.next_byte()?;
-                ensure!(matches!(esc, b'd' | b'D' | b'w' | b'W' | b's' | b'S') || !esc.is_ascii_alphanumeric(), "Unsupported escape in URL regex");
+                ensure!(
+                    matches!(esc, b'd' | b'D' | b'w' | b'W' | b's' | b'S') || !esc.is_ascii_alphanumeric(),
+                    "Unsupported escape in URL regex"
+                );
                 Ok((false, 1, true))
             }
             _ => Ok((false, 1, true)),
@@ -88,7 +95,10 @@ impl RegexParser<'_> {
         if self.peek() == Some(b'^') {
             self.pos += 1;
         }
-        ensure!(self.peek().is_some_and(|b| b != b']'), "Empty or unclosed character class in URL regex");
+        ensure!(
+            self.peek().is_some_and(|b| b != b']'),
+            "Empty or unclosed character class in URL regex"
+        );
         while self.peek().is_some_and(|b| b != b']') {
             let first = self.read_class_atom()?;
             if self.bytes.get(self.pos) == Some(&b'-') && self.bytes.get(self.pos + 1).is_some_and(|&b| b != b']') {
@@ -125,7 +135,10 @@ impl RegexParser<'_> {
         if !matches!(op, b'*' | b'+' | b'?' | b'{') {
             return Ok((atom_null, atom_cost));
         }
-        ensure!(quantifiable && !atom_null, "Cannot quantify anchor or nullable expression in URL regex");
+        ensure!(
+            quantifiable && !atom_null,
+            "Cannot quantify anchor or nullable expression in URL regex"
+        );
         self.pos += 1;
         let (min, max) = match op {
             b'*' => (0, None),
@@ -136,7 +149,10 @@ impl RegexParser<'_> {
         if self.peek() == Some(b'?') {
             self.pos += 1;
         }
-        ensure!(!self.peek().is_some_and(|b| matches!(b, b'*' | b'+' | b'?' | b'{')), "Chained quantifiers are unsupported in URL regex");
+        ensure!(
+            !self.peek().is_some_and(|b| matches!(b, b'*' | b'+' | b'?' | b'{')),
+            "Chained quantifiers are unsupported in URL regex"
+        );
         let cost = match max {
             None => min.max(1).saturating_mul(atom_cost).saturating_add(1),
             Some(hi) => hi.saturating_mul(atom_cost).saturating_add(hi - min),
@@ -158,7 +174,10 @@ impl RegexParser<'_> {
                     return Ok((min, None));
                 }
                 let max = self.parse_repeat_bound()?;
-                ensure!(self.next_byte()? == b'}' && min <= max && max >= 1, "Invalid bounded repetition in URL regex");
+                ensure!(
+                    self.next_byte()? == b'}' && min <= max && max >= 1,
+                    "Invalid bounded repetition in URL regex"
+                );
                 Ok((min, Some(max)))
             }
             _ => bail!("Invalid repetition syntax in URL regex"),
@@ -183,9 +202,15 @@ pub(super) fn validate_regex(pattern: Option<&str>) -> Result<()> {
         return Ok(());
     };
     let bytes = raw.as_bytes();
-    ensure!(!bytes.is_empty() && bytes.len() <= MAX_REGEX_LEN && bytes.iter().all(|b| (0x20..=0x7e).contains(b)), "URL regex must be 1..=256 printable ASCII bytes");
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_REGEX_LEN && bytes.iter().all(|b| (0x20..=0x7e).contains(b)),
+        "URL regex must be 1..=256 printable ASCII bytes"
+    );
     let mut parser = RegexParser { bytes, pos: 0 };
     let (_, cost) = parser.parse_alt(0, false)?;
-    ensure!(parser.pos == bytes.len() && cost + 1 <= MAX_REGEX_STATES, "Invalid or overly complex URL regex");
+    ensure!(
+        parser.pos == bytes.len() && cost + 1 <= MAX_REGEX_STATES,
+        "Invalid or overly complex URL regex"
+    );
     Ok(())
 }

@@ -126,7 +126,9 @@ pub(crate) fn valid_module_id(id: &str) -> bool {
         && id.contains('.')
         && id.split('.').all(|seg| {
             let mut bytes = seg.bytes();
-            bytes.next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
                 && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
                 && !seg.ends_with('-')
         })
@@ -135,18 +137,23 @@ pub(crate) fn valid_module_id(id: &str) -> bool {
 fn valid_local_entry_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     id.len() <= 32
-        && bytes.next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
 fn valid_url_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.starts_with("//")
-        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._~%-".contains(&b))
         && path
-            .split('%')
-            .skip(1)
-            .all(|s| s.as_bytes().get(..2).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit)))
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._~%-".contains(&b))
+        && path.split('%').skip(1).all(|s| {
+            s.as_bytes()
+                .get(..2)
+                .is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit))
+        })
         && !path
             .split('/')
             .any(|part| matches!(part.to_ascii_lowercase().replace("%2e", ".").as_str(), "." | ".."))
@@ -171,7 +178,9 @@ fn normalize_match_condition(
             } else {
                 ensure!(
                     path.starts_with('/')
-                        && !path.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#')),
+                        && !path
+                            .chars()
+                            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#')),
                     "invalid match.path \"{path}\""
                 );
             }
@@ -186,7 +195,11 @@ fn normalize_match_condition(
     }
 }
 
-pub(super) fn validate_header_map(map: BTreeMap<String, String>, prefix: &str, limit: usize) -> Result<Vec<(String, String)>> {
+pub(super) fn validate_header_map(
+    map: BTreeMap<String, String>,
+    prefix: &str,
+    limit: usize,
+) -> Result<Vec<(String, String)>> {
     ensure!((1..=4).contains(&map.len()), "header map must specify 1..=4 headers");
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(map.len());
@@ -201,7 +214,9 @@ pub(super) fn validate_header_map(map: BTreeMap<String, String>, prefix: &str, l
         ensure!(seen.insert(lower), "duplicate header name '{name}'");
         ensure!(
             value.chars().count() <= 1024
-                && value.chars().all(|c| c == '\t' || (' '..='~').contains(&c) || ('\u{80}'..='\u{ff}').contains(&c)),
+                && value
+                    .chars()
+                    .all(|c| c == '\t' || (' '..='~').contains(&c) || ('\u{80}'..='\u{ff}').contains(&c)),
             "invalid header value for '{name}'"
         );
         out.push((name, value));
@@ -209,8 +224,15 @@ pub(super) fn validate_header_map(map: BTreeMap<String, String>, prefix: &str, l
     Ok(out)
 }
 
-fn parse_header_action(action: &serde_yaml_ng::Mapping, prefix: &str, limit: usize) -> Result<Vec<(String, Option<String>)>> {
-    ensure!(action.len() == 1, "header rewrite action requires either `set` or `remove`");
+fn parse_header_action(
+    action: &serde_yaml_ng::Mapping,
+    prefix: &str,
+    limit: usize,
+) -> Result<Vec<(String, Option<String>)>> {
+    ensure!(
+        action.len() == 1,
+        "header rewrite action requires either `set` or `remove`"
+    );
     if let Some(value) = action.get("set") {
         let pairs = validate_header_map(serde_yaml_ng::from_value(value.clone())?, prefix, limit)?;
         return Ok(pairs.into_iter().map(|(k, v)| (k, Some(v))).collect());
@@ -219,7 +241,10 @@ fn parse_header_action(action: &serde_yaml_ng::Mapping, prefix: &str, limit: usi
         bail!("header rewrite action requires either `set` or `remove`");
     };
     let names: Vec<String> = serde_yaml_ng::from_value(value.clone())?;
-    ensure!((1..=4).contains(&names.len()), "header action must specify 1..=4 headers");
+    ensure!(
+        (1..=4).contains(&names.len()),
+        "header action must specify 1..=4 headers"
+    );
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(names.len());
     for name in names {
@@ -263,13 +288,20 @@ fn compile_url_action(action: &serde_yaml_ng::Mapping) -> Result<(String, Option
 fn compile_body_action(action: &serde_yaml_ng::Mapping) -> Result<(String, String, Option<bool>)> {
     let match_whole = action
         .get("match-whole")
-        .map(|value| value.as_bool().ok_or_else(|| anyhow::anyhow!("match-whole must be a boolean")))
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| anyhow::anyhow!("match-whole must be a boolean"))
+        })
         .transpose()?;
     ensure!(
         action.len() == if match_whole.is_some() { 3 } else { 2 },
         "response-body action requires search and replace and supports optional match-whole"
     );
-    let search = action.get("search").and_then(serde_yaml_ng::Value::as_str).unwrap_or("");
+    let search = action
+        .get("search")
+        .and_then(serde_yaml_ng::Value::as_str)
+        .unwrap_or("");
     let Some(replace) = action.get("replace").and_then(serde_yaml_ng::Value::as_str) else {
         bail!("response-body action requires string `replace`");
     };
@@ -285,7 +317,11 @@ pub(crate) fn parse_and_compile_manifest(
     raw: &str,
 ) -> std::result::Result<CompiledManifestOutput, ModuleDiagnostic> {
     if let Err((line, message)) = validate_raw_yaml_safety(raw) {
-        return Err(ModuleDiagnostic { manifest_path: manifest_path.to_owned(), line, message });
+        return Err(ModuleDiagnostic {
+            manifest_path: manifest_path.to_owned(),
+            line,
+            message,
+        });
     }
     let manifest: RawModuleManifest = serde_yaml_ng::from_str(raw).map_err(|err| ModuleDiagnostic {
         manifest_path: manifest_path.to_owned(),
@@ -302,32 +338,58 @@ pub(crate) fn parse_and_compile_manifest(
 fn validate_manifest_metadata(manifest: &RawModuleManifest) -> Result<()> {
     ensure!(manifest.kind == "netverge-module", "expected kind: netverge-module");
     ensure!(manifest.schema == 1, "unsupported module schema {}", manifest.schema);
-    ensure!(valid_module_id(&manifest.id), "invalid reverse-domain module ID \"{}\"", manifest.id);
     ensure!(
-        !manifest.name.trim().is_empty() && manifest.name.chars().count() <= 80 && !manifest.name.chars().any(char::is_control),
+        valid_module_id(&manifest.id),
+        "invalid reverse-domain module ID \"{}\"",
+        manifest.id
+    );
+    ensure!(
+        !manifest.name.trim().is_empty()
+            && manifest.name.chars().count() <= 80
+            && !manifest.name.chars().any(char::is_control),
         "invalid module name"
     );
     ensure!(
-        !manifest.version.is_empty() && manifest.version.len() <= 32 && manifest.version.bytes().all(|b| (0x21..=0x7e).contains(&b)),
+        !manifest.version.is_empty()
+            && manifest.version.len() <= 32
+            && manifest.version.bytes().all(|b| (0x21..=0x7e).contains(&b)),
         "invalid module version"
     );
     ensure!(
-        manifest.description.as_ref().is_none_or(|d| d.chars().count() <= 256 && !d.chars().any(char::is_control)),
+        manifest
+            .description
+            .as_ref()
+            .is_none_or(|d| d.chars().count() <= 256 && !d.chars().any(char::is_control)),
         "invalid module description"
     );
     ensure!(
-        manifest.author.as_ref().is_none_or(|a| a.chars().count() <= 64 && !a.chars().any(char::is_control)),
+        manifest
+            .author
+            .as_ref()
+            .is_none_or(|a| a.chars().count() <= 64 && !a.chars().any(char::is_control)),
         "invalid module author"
     );
     if let Some(mitm) = &manifest.mitm {
-        ensure!(mitm.hostnames.len() <= MAX_MITM_PROPOSALS, "too many proposed MITM hostnames");
+        ensure!(
+            mitm.hostnames.len() <= MAX_MITM_PROPOSALS,
+            "too many proposed MITM hostnames"
+        );
         let mut seen_hosts = BTreeSet::new();
         for host in &mitm.hostnames {
-            ensure!(super::valid_host(host) && seen_hosts.insert(host.as_str()), "invalid or duplicate MITM hostname \"{host}\"");
+            ensure!(
+                super::valid_host(host) && seen_hosts.insert(host.as_str()),
+                "invalid or duplicate MITM hostname \"{host}\""
+            );
         }
     }
-    ensure!(manifest.rewrite.len() <= MAX_REWRITE_ENTRIES, "at most 16 rewrite entries are supported per module");
-    ensure!(manifest.scripts.len() <= MAX_SCRIPT_ENTRIES, "at most 8 script entries are supported per module");
+    ensure!(
+        manifest.rewrite.len() <= MAX_REWRITE_ENTRIES,
+        "at most 16 rewrite entries are supported per module"
+    );
+    ensure!(
+        manifest.scripts.len() <= MAX_SCRIPT_ENTRIES,
+        "at most 8 script entries are supported per module"
+    );
     Ok(())
 }
 
@@ -340,7 +402,11 @@ fn compile_validated_manifest(manifest: RawModuleManifest) -> Result<CompiledMan
     let mut map_local_files = Vec::new();
 
     for item in &manifest.rewrite {
-        ensure!(valid_local_entry_id(&item.id) && seen_ids.insert(item.id.as_str()), "invalid or duplicate rewrite ID \"{}\"", item.id);
+        ensure!(
+            valid_local_entry_id(&item.id) && seen_ids.insert(item.id.as_str()),
+            "invalid or duplicate rewrite ID \"{}\"",
+            item.id
+        );
         let (path, method, regex) = normalize_match_condition(&item.condition, item.kind == "url")?;
         let full_id = format!("{}:{}", manifest.id, item.id);
         match item.kind.as_str() {
@@ -360,10 +426,18 @@ fn compile_validated_manifest(manifest: RawModuleManifest) -> Result<CompiledMan
             }
             "request-header" | "response-header" => {
                 let is_req = item.kind == "request-header";
-                let headers = parse_header_action(&item.action, if is_req { "x-custom-" } else { "x-" }, if is_req { 91 } else { 100 })?;
+                let headers = parse_header_action(
+                    &item.action,
+                    if is_req { "x-custom-" } else { "x-" },
+                    if is_req { 91 } else { 100 },
+                )?;
                 let multi = headers.len() > 1;
                 for (idx, (header, value)) in headers.into_iter().enumerate() {
-                    let rule_id = if multi { format!("{full_id}.{}", idx + 1) } else { full_id.clone() };
+                    let rule_id = if multi {
+                        format!("{full_id}.{}", idx + 1)
+                    } else {
+                        full_id.clone()
+                    };
                     let out = ResponseHeaderRule {
                         id: Some(rule_id),
                         source: Some(source.clone()),
@@ -426,14 +500,36 @@ fn compile_validated_manifest(manifest: RawModuleManifest) -> Result<CompiledMan
         "expanded module header rules exceed 16 per phase"
     );
     for script in &manifest.scripts {
-        ensure!(valid_local_entry_id(&script.id) && seen_ids.insert(script.id.as_str()), "invalid or duplicate script ID \"{}\"", script.id);
-        ensure!(matches!(script.kind.as_str(), "http-request" | "http-response"), "unsupported script type \"{}\"", script.kind);
+        ensure!(
+            valid_local_entry_id(&script.id) && seen_ids.insert(script.id.as_str()),
+            "invalid or duplicate script ID \"{}\"",
+            script.id
+        );
+        ensure!(
+            matches!(script.kind.as_str(), "http-request" | "http-response"),
+            "unsupported script type \"{}\"",
+            script.kind
+        );
         let _ = normalize_match_condition(&script.condition, false)?;
-        ensure!(script.max_size.is_none_or(|sz| (1024..=262_144).contains(&sz)), "script max-size must be 1024..=262144");
-        ensure!(script.timeout.is_none_or(|t| (1..=5).contains(&t)), "script timeout must be 1..=5 seconds");
-        ensure!(script.argument.as_ref().is_none_or(|arg| arg.len() <= 1024), "script argument exceeds 1024 bytes");
+        ensure!(
+            script.max_size.is_none_or(|sz| (1024..=262_144).contains(&sz)),
+            "script max-size must be 1024..=262144"
+        );
+        ensure!(
+            script.timeout.is_none_or(|t| (1..=5).contains(&t)),
+            "script timeout must be 1..=5 seconds"
+        );
+        ensure!(
+            script.argument.as_ref().is_none_or(|arg| arg.len() <= 1024),
+            "script argument exceeds 1024 bytes"
+        );
     }
-    Ok(CompiledManifestOutput { manifest, rewrites, inline_blobs, map_local_files })
+    Ok(CompiledManifestOutput {
+        manifest,
+        rewrites,
+        inline_blobs,
+        map_local_files,
+    })
 }
 
 #[cfg(test)]

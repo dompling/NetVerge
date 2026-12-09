@@ -77,7 +77,9 @@ fn add_entries<'a, T: Serialize + 'a>(
         object.remove("source");
         let mut fields = Fields::from([("order".into(), Value::from(index + 1))]);
         for (name, value) in object {
-            if name == "match" && let Value::Object(condition) = &value {
+            if name == "match"
+                && let Value::Object(condition) = &value
+            {
                 for (k, v) in condition {
                     fields.insert(format!("match.{k}"), v.clone());
                 }
@@ -139,15 +141,22 @@ fn diff(old: &Entries, new: &Entries) -> Vec<SubscriptionChange> {
                 });
             }
         }
-        result.push(SubscriptionChange { entry: key.clone(), status, fields });
+        result.push(SubscriptionChange {
+            entry: key.clone(),
+            status,
+            fields,
+        });
     }
     result
 }
 
 fn review(raw: &str, store: &super::ProfileApprovalStore) -> Result<ModuleSubscriptionPreview> {
     let parsed = parse_and_compile_manifest("subscription", raw).map_err(|d| {
-        anyhow::anyhow!("Invalid native module manifest{}: {}",
-            d.line.map_or_else(String::new, |n| format!(" at line {n}")), d.message)
+        anyhow::anyhow!(
+            "Invalid native module manifest{}: {}",
+            d.line.map_or_else(String::new, |n| format!(" at line {n}")),
+            d.message
+        )
     })?;
     let manifest = &parsed.manifest;
     let approved: Option<&ApprovedModuleEntry> = store.modules.get(&manifest.id);
@@ -168,7 +177,11 @@ fn review(raw: &str, store: &super::ProfileApprovalStore) -> Result<ModuleSubscr
     }
     for (index, path) in &parsed.map_local_files {
         validate_workspace_asset_path(path)?;
-        let rule = parsed.rewrites.local.get(*index).context("invalid local response reference")?;
+        let rule = parsed
+            .rewrites
+            .local
+            .get(*index)
+            .context("invalid local response reference")?;
         let key = entry_key("local-response", &rule.id);
         let previous = approved.and_then(|b| b.approved_rewrites.local.iter().find(|r| r.id == rule.id));
         // The compiler leaves the map-local hash and length empty before asset
@@ -180,16 +193,20 @@ fn review(raw: &str, store: &super::ProfileApprovalStore) -> Result<ModuleSubscr
             }
         }
         unverified_assets.push(SubscriptionAsset {
-            entry: key, path: path.clone(),
+            entry: key,
+            path: path.clone(),
             approved_sha256: previous.map(|r| r.body_sha256.clone()),
         });
     }
     Ok(ModuleSubscriptionPreview {
-        id: manifest.id.clone(), name: manifest.name.clone(), version: manifest.version.clone(),
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
         manifest_sha256: sha256_hex(raw.as_bytes()),
         approved_sha256: approved.map(|b| b.approved_sha256.clone()),
         proposed_hostnames: manifest.mitm.as_ref().map(|m| m.hostnames.clone()).unwrap_or_default(),
-        changes: diff(&old, &new), unverified_assets,
+        changes: diff(&old, &new),
+        unverified_assets,
     })
 }
 
@@ -202,15 +219,27 @@ static PREVIEW_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(
 pub async fn preview(profile_uid: String, source: String) -> Result<ModuleSubscriptionPreview> {
     let dir = mitm_data_dir()?;
     let snap = active_workspace_snapshot();
-    ensure!(snap.uid.as_deref() == Some(profile_uid.as_str()) && snap.root.is_some(), "active profile changed; reload modules");
-    let _permit = PREVIEW_SLOT.try_acquire().context("a subscription preview is already running")?;
+    ensure!(
+        snap.uid.as_deref() == Some(profile_uid.as_str()) && snap.root.is_some(),
+        "active profile changed; reload modules"
+    );
+    let _permit = PREVIEW_SLOT
+        .try_acquire()
+        .context("a subscription preview is already running")?;
     let raw = transport::fetch(&source).await?;
     tokio::task::spawn_blocking(move || {
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; discard preview");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; discard preview"
+        );
         let view = review_in_dir(&dir, &profile_uid, &raw)?;
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; discard preview");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; discard preview"
+        );
         Ok(view)
-    }).await?
+    })
+    .await?
 }
 
 #[cfg(test)]

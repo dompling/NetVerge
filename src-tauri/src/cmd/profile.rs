@@ -189,11 +189,7 @@ pub async fn delete_profile(index: std::string::String) -> CmdResult {
     };
     if should_update {
         if let Ok(dir) = dirs::app_profiles_dir() {
-            let _ = crate::config::workspace::sync_active_workspace(
-                None,
-                &Config::profiles().await.data_arc(),
-                &dir,
-            );
+            let _ = crate::config::workspace::sync_active_workspace(None, &Config::profiles().await.data_arc(), &dir);
         }
         profiles::activate_selected_nodes();
     }
@@ -252,10 +248,7 @@ async fn commit_current_profile(profiles: &Draft<IProfiles>, current: Option<Str
         .await
 }
 
-async fn handle_success(
-    current_value: Option<&String>,
-    switch_generation: u64,
-) -> CmdResult<ValidationOutcome> {
+async fn handle_success(current_value: Option<&String>, switch_generation: u64) -> CmdResult<ValidationOutcome> {
     commit_current_profile(&Config::profiles().await, current_value.cloned())
         .await
         .stringify_err()?;
@@ -288,11 +281,7 @@ async fn discard_and_restore(current_profile: Option<&String>) -> CmdResult<()> 
         restore_previous_profile(prev_profile).await?;
     }
     if let Ok(dir) = dirs::app_profiles_dir() {
-        let _ = crate::config::workspace::sync_active_workspace(
-            None,
-            &Config::profiles().await.data_arc(),
-            &dir,
-        );
+        let _ = crate::config::workspace::sync_active_workspace(None, &Config::profiles().await.data_arc(), &dir);
     }
     Ok(())
 }
@@ -495,21 +484,15 @@ pub async fn patch_profile(index: std::string::String, profile: ProfilePatch) ->
 pub async fn view_profile(index: std::string::String) -> CmdResult {
     let profiles = Config::profiles().await;
     let profiles_ref = profiles.latest_arc();
-    let item = profiles_ref
-        .get_item(&index)
-        .with_error_code("PROFILE_OPEN_FAILED")?;
+    let item = profiles_ref.get_item(&index).with_error_code("PROFILE_OPEN_FAILED")?;
     let file = item
         .file
         .as_ref()
         .ok_or_else(|| coded_error("PROFILE_OPEN_FAILED", "the file field is null"))?;
 
     let profiles_dir = dirs::app_profiles_dir().with_error_code("PROFILE_OPEN_FAILED")?;
-    let path = crate::config::workspace::resolve_profile_file_in_dir(
-        &profiles_dir,
-        item.uid.as_deref(),
-        file.as_str(),
-    )
-    .with_error_code("PROFILE_OPEN_FAILED")?;
+    let path = crate::config::workspace::resolve_profile_file_in_dir(&profiles_dir, item.uid.as_deref(), file.as_str())
+        .with_error_code("PROFILE_OPEN_FAILED")?;
     if !path.exists() {
         return CmdResult::Err(coded_error(
             "PROFILE_OPEN_FAILED",
@@ -526,9 +509,7 @@ pub async fn read_profile_file(index: std::string::String) -> CmdResult<std::str
     let item = {
         let profiles = Config::profiles().await;
         let profiles_ref = profiles.latest_arc();
-        let found = profiles_ref
-            .get_item(&index)
-            .with_error_code("PROFILE_READ_FAILED")?;
+        let found = profiles_ref.get_item(&index).with_error_code("PROFILE_READ_FAILED")?;
         PrfItem {
             uid: found.uid.clone(),
             file: found.file.to_owned(),
@@ -538,12 +519,9 @@ pub async fn read_profile_file(index: std::string::String) -> CmdResult<std::str
 
     if let Some(file) = item.file.as_ref() {
         let profiles_dir = dirs::app_profiles_dir().with_error_code("PROFILE_READ_FAILED")?;
-        let path = crate::config::workspace::resolve_profile_file_in_dir(
-            &profiles_dir,
-            item.uid.as_deref(),
-            file.as_str(),
-        )
-        .with_error_code("PROFILE_READ_FAILED")?;
+        let path =
+            crate::config::workspace::resolve_profile_file_in_dir(&profiles_dir, item.uid.as_deref(), file.as_str())
+                .with_error_code("PROFILE_READ_FAILED")?;
         match tokio::fs::try_exists(&path).await {
             Ok(true) => {}
             Ok(false) => return Ok(std::string::String::new()),

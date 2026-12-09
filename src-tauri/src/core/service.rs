@@ -1530,8 +1530,12 @@ async fn observe_service_core_generation(
     expected: Option<&Arc<OwnerSessionProof>>,
     status: Option<&ServiceStatusSnapshot>,
 ) {
-    let Some(expected) = expected else { return; };
-    let Some(previous) = service_generation_if_current(monitor, expected) else { return; };
+    let Some(expected) = expected else {
+        return;
+    };
+    let Some(previous) = service_generation_if_current(monitor, expected) else {
+        return;
+    };
     let candidate = status.and_then(|state| Generation::from_status(expected.generation, state).ok().flatten());
     #[cfg(windows)]
     let candidate = if let Some(next) = candidate {
@@ -1546,14 +1550,27 @@ async fn observe_service_core_generation(
     #[cfg(not(windows))]
     let _ = previous;
     let mut active = ACTIVE_SERVICE_SESSION.lock();
-    let Some(session) = active.as_mut().filter(|s| Arc::ptr_eq(&s.proof, expected)) else { return; };
-    if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor { return; }
+    let Some(session) = active.as_mut().filter(|s| Arc::ptr_eq(&s.proof, expected)) else {
+        return;
+    };
+    if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor {
+        return;
+    }
     match session.core_generation.observe(candidate) {
         Transition::Initial | Transition::Reconfirmed | Transition::Restarted => {
-            logging!(debug, Type::Service, "service core instance confirmed: {:?}", session.core_generation.current());
+            logging!(
+                debug,
+                Type::Service,
+                "service core instance confirmed: {:?}",
+                session.core_generation.current()
+            );
         }
         Transition::Rejected => {
-            logging!(warn, Type::Service, "service core instance sample rejected; no current MITM generation");
+            logging!(
+                warn,
+                Type::Service,
+                "service core instance sample rejected; no current MITM generation"
+            );
         }
         Transition::Unavailable | Transition::Unchanged => {}
     }
@@ -1561,21 +1578,36 @@ async fn observe_service_core_generation(
 
 fn service_generation_if_current(monitor: u64, expected: &Arc<OwnerSessionProof>) -> Option<Option<Generation>> {
     let active = ACTIVE_SERVICE_SESSION.lock();
-    if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor { return None; }
-    active.as_ref().filter(|s| Arc::ptr_eq(&s.proof, expected)).map(|s| s.core_generation.current())
+    if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor {
+        return None;
+    }
+    active
+        .as_ref()
+        .filter(|s| Arc::ptr_eq(&s.proof, expected))
+        .map(|s| s.core_generation.current())
 }
 
 #[cfg(windows)]
 async fn verify_service_core_pipe(expected: &OwnerSessionProof, instance: Generation) -> bool {
-    let Ok(credentials) = current_owner_credentials() else { return false; };
+    let Ok(credentials) = current_owner_credentials() else {
+        return false;
+    };
     let pipe = clash_verge_service_ipc::mihomo_ipc_path(&credentials.identity);
-    let Ok(_pipe) = crate::core::mitm::service_pipe::open_verified(&pipe, instance, Duration::from_secs(1)).await else {
+    let Ok(_pipe) = crate::core::mitm::service_pipe::open_verified(&pipe, instance, Duration::from_secs(1)).await
+    else {
         return false;
     };
     // Verify the owner and generation again after opening the real pipe.
     // No bootstrap request is sent from the ordinary desktop path.
-    let Ok(reply) = clash_verge_service_ipc::get_status(&credentials).await else { return false; };
-    reply.code == 0 && reply.data.as_ref().and_then(|s| Generation::from_status(expected.generation, s).ok().flatten()) == Some(instance)
+    let Ok(reply) = clash_verge_service_ipc::get_status(&credentials).await else {
+        return false;
+    };
+    reply.code == 0
+        && reply
+            .data
+            .as_ref()
+            .and_then(|s| Generation::from_status(expected.generation, s).ok().flatten())
+            == Some(instance)
 }
 
 /// The Service logs its watchdog restarts where the app cannot read them.

@@ -19,12 +19,10 @@ rewrite:
       replace: "new"
       match-whole: true
 "#;
-    let out = parse_and_compile_manifest("module.yaml", manifest)
-        .map_err(|diag| anyhow::anyhow!(diag.message))?;
+    let out = parse_and_compile_manifest("module.yaml", manifest).map_err(|diag| anyhow::anyhow!(diag.message))?;
     assert_eq!(out.rewrites.body[0].match_whole, Some(true));
     let legacy = manifest.replace("      match-whole: true\n", "");
-    let out = parse_and_compile_manifest("module.yaml", &legacy)
-        .map_err(|diag| anyhow::anyhow!(diag.message))?;
+    let out = parse_and_compile_manifest("module.yaml", &legacy).map_err(|diag| anyhow::anyhow!(diag.message))?;
     assert_eq!(out.rewrites.body[0].match_whole, None);
     let invalid = manifest.replace("match-whole: true", "match-whole: 'true'");
     assert!(parse_and_compile_manifest("module.yaml", &invalid).is_err());
@@ -48,8 +46,7 @@ rewrite:
     action:
       remove-query: [debug, trace.id]
 "#;
-    let out = parse_and_compile_manifest("module.yaml", manifest)
-        .map_err(|diag| anyhow::anyhow!(diag.message))?;
+    let out = parse_and_compile_manifest("module.yaml", manifest).map_err(|diag| anyhow::anyhow!(diag.message))?;
     let rule = &out.rewrites.path[0];
     assert_eq!(
         rule.remove_query.as_deref(),
@@ -83,8 +80,7 @@ rewrite:
     action:
       remove: [X-Custom-Debug]
 "#;
-    let out = parse_and_compile_manifest("module.yaml", manifest)
-        .map_err(|diag| anyhow::anyhow!(diag.message))?;
+    let out = parse_and_compile_manifest("module.yaml", manifest).map_err(|diag| anyhow::anyhow!(diag.message))?;
     let rule = &out.rewrites.request[0];
     assert_eq!(rule.remove, Some(true));
     assert_eq!(rule.header, "X-Custom-Debug");
@@ -92,7 +88,10 @@ rewrite:
 
     for headers in ["[]", "[Host]", "[X-Custom-Debug, x-custom-debug]"] {
         let invalid = manifest.replace("[X-Custom-Debug]", headers);
-        assert!(parse_and_compile_manifest("module.yaml", &invalid).is_err(), "{headers}");
+        assert!(
+            parse_and_compile_manifest("module.yaml", &invalid).is_err(),
+            "{headers}"
+        );
     }
     let ambiguous = manifest.replace("      remove:", "      set: {X-Custom-Debug: '1'}\n      remove:");
     assert!(parse_and_compile_manifest("module.yaml", &ambiguous).is_err());
@@ -137,16 +136,23 @@ rewrite:
       headers:
         X-Source: asset
 "#;
-    let out = parse_and_compile_manifest("module.yaml", manifest)
-        .map_err(|diag| anyhow::anyhow!(diag.message))?;
+    let out = parse_and_compile_manifest("module.yaml", manifest).map_err(|diag| anyhow::anyhow!(diag.message))?;
     assert_eq!(out.rewrites.local.len(), 3);
     assert_eq!(out.rewrites.local[0].status, 201);
     assert_eq!(out.rewrites.local[0].body_len, 11);
-    assert_eq!(out.inline_blobs.get(&out.rewrites.local[0].body_sha256).map(Vec::as_slice), Some(b"{\"ok\":true}".as_slice()));
+    assert_eq!(
+        out.inline_blobs
+            .get(&out.rewrites.local[0].body_sha256)
+            .map(Vec::as_slice),
+        Some(b"{\"ok\":true}".as_slice())
+    );
     assert_eq!(out.rewrites.local[1].status, 204);
     assert_eq!(out.rewrites.local[1].content_type, None);
     assert_eq!(out.rewrites.local[1].body_len, 0);
-    assert_eq!(out.rewrites.local[2].content_type.as_deref(), Some("application/json; charset=utf-8"));
+    assert_eq!(
+        out.rewrites.local[2].content_type.as_deref(),
+        Some("application/json; charset=utf-8")
+    );
     assert_eq!(out.map_local_files, vec![(2, "assets/mock.json".to_owned())]);
 
     for bad in [
@@ -174,7 +180,10 @@ rewrite:
         let candidate = format!(
             "kind: netverge-module\nschema: 1\nid: com.example.bad\nname: Bad\nversion: '1'\nrewrite:\n  - id: m\n    type: map-local\n    match: {{ host: api.example.test, path: /v1 }}\n    action:\n      {bad_map}\n"
         );
-        assert!(parse_and_compile_manifest("module.yaml", &candidate).is_err(), "{bad_map}");
+        assert!(
+            parse_and_compile_manifest("module.yaml", &candidate).is_err(),
+            "{bad_map}"
+        );
     }
     Ok(())
 }
@@ -217,10 +226,19 @@ scripts:
     let out = parse_and_compile_manifest("modules/api-debug/module.yaml", valid)
         .map_err(|diag| anyhow::anyhow!(diag.message))?;
     assert_eq!(out.manifest.id, "com.example.api-debug");
-    assert_eq!(out.rewrites.path[0].id.as_deref(), Some("com.example.api-debug:redirect-v1"));
-    assert_eq!(out.rewrites.request[0].source.as_deref(), Some("module:com.example.api-debug"));
+    assert_eq!(
+        out.rewrites.path[0].id.as_deref(),
+        Some("com.example.api-debug:redirect-v1")
+    );
+    assert_eq!(
+        out.rewrites.request[0].source.as_deref(),
+        Some("module:com.example.api-debug")
+    );
     assert_eq!(out.rewrites.request[0].path, "");
-    assert_eq!(out.rewrites.request[0].regex.as_deref(), Some(r"^https://api\.example\.test/"));
+    assert_eq!(
+        out.rewrites.request[0].regex.as_deref(),
+        Some(r"^https://api\.example\.test/")
+    );
 
     for bad in [
         "kind: netverge-module\nschema: 2\nid: com.example.a\nname: A\nversion: '1'\n",

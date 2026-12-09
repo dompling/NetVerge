@@ -3,11 +3,7 @@ use super::module_manifest::MAX_MANIFEST_BYTES;
 const MAX_LINE_BYTES: usize = 2048;
 const MAX_NESTING_INDENT: usize = 24;
 
-fn scan_unquoted_yaml_line(
-    line: &str,
-    line_no: u32,
-    seen_content: &mut bool,
-) -> Result<(), (u32, String)> {
+fn scan_unquoted_yaml_line(line: &str, line_no: u32, seen_content: &mut bool) -> Result<(), (u32, String)> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return Ok(());
@@ -66,9 +62,7 @@ fn scan_unquoted_yaml_line(
                 }
             }
             b']' | b'}' => flow_depth = flow_depth.saturating_sub(1),
-            b'&' | b'*' | b'!'
-                if idx == 0 || matches!(bytes[idx - 1], b' ' | b':' | b'-' | b'[' | b',') =>
-            {
+            b'&' | b'*' | b'!' if idx == 0 || matches!(bytes[idx - 1], b' ' | b':' | b'-' | b'[' | b',') => {
                 return Err((line_no, "YAML anchors, aliases and custom tags are forbidden".into()));
             }
             b'<' if bytes.get(idx + 1) == Some(&b'<')

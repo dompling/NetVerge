@@ -13,19 +13,33 @@ pub(crate) struct Generation {
 
 impl Generation {
     pub(crate) fn from_status(owner: u64, state: &ServiceStatusSnapshot) -> Result<Option<Self>> {
-        ensure!(state.is_active && state.active_generation == Some(owner), "service owner generation changed");
-        ensure!(state.service_state != ServiceLifecycleState::Fatal, "service reported Fatal: pid_present={} restart_count={}", state.core_pid.is_some(), state.restart_count);
+        ensure!(
+            state.is_active && state.active_generation == Some(owner),
+            "service owner generation changed"
+        );
+        ensure!(
+            state.service_state != ServiceLifecycleState::Fatal,
+            "service reported Fatal: pid_present={} restart_count={}",
+            state.core_pid.is_some(),
+            state.restart_count
+        );
         if !state.desired_core_should_be_running || state.service_state != ServiceLifecycleState::Running {
             return Ok(None);
         }
         Ok(match (state.core_pid, state.core_started_at) {
-            (Some(pid), Some(started_at)) if pid != 0 => Some(Self { owner, pid, started_at, restarts: state.restart_count }),
+            (Some(pid), Some(started_at)) if pid != 0 => Some(Self {
+                owner,
+                pid,
+                started_at,
+                restarts: state.restart_count,
+            }),
             _ => None,
         })
     }
 
     pub(crate) fn is_restart_of(self, previous: Self) -> bool {
-        self.owner == previous.owner && self.pid != previous.pid
+        self.owner == previous.owner
+            && self.pid != previous.pid
             && self.restarts > previous.restarts
             && self.started_at >= previous.started_at
     }
@@ -51,7 +65,9 @@ pub(crate) enum Transition {
 }
 
 impl GenerationWatch {
-    pub(crate) const fn current(&self) -> Option<Generation> { self.ready }
+    pub(crate) const fn current(&self) -> Option<Generation> {
+        self.ready
+    }
 
     pub(crate) fn observe(&mut self, sample: Option<Generation>) -> Transition {
         let Some(next) = sample else {
@@ -61,7 +77,11 @@ impl GenerationWatch {
         let transition = match self.last {
             None => Transition::Initial,
             Some(old) if old == next => {
-                if self.ready == Some(next) { Transition::Unchanged } else { Transition::Reconfirmed }
+                if self.ready == Some(next) {
+                    Transition::Unchanged
+                } else {
+                    Transition::Reconfirmed
+                }
             }
             Some(old) if next.is_restart_of(old) => Transition::Restarted,
             Some(_) => {
@@ -80,7 +100,12 @@ mod tests {
     use super::*;
 
     fn generation(owner: u64, pid: u32, started_at: u64, restarts: u32) -> Generation {
-        Generation { owner, pid, started_at, restarts }
+        Generation {
+            owner,
+            pid,
+            started_at,
+            restarts,
+        }
     }
 
     #[test]
@@ -95,7 +120,12 @@ mod tests {
         assert_eq!(watch.observe(Some(first)), Transition::Reconfirmed);
         assert_eq!(watch.observe(Some(replacement)), Transition::Restarted);
         assert_eq!(watch.current(), Some(replacement));
-        for invalid in [first, generation(6, 300, 11, 2), generation(5, 300, 11, 1), generation(5, 300, 9, 2)] {
+        for invalid in [
+            first,
+            generation(6, 300, 11, 2),
+            generation(5, 300, 11, 1),
+            generation(5, 300, 9, 2),
+        ] {
             assert_eq!(watch.observe(Some(invalid)), Transition::Rejected);
             assert_eq!(watch.current(), None);
             assert_eq!(watch.observe(Some(replacement)), Transition::Reconfirmed);
@@ -105,11 +135,18 @@ mod tests {
     #[test]
     fn only_authenticated_running_status_with_process_identity_is_ready() -> Result<()> {
         let mut state = ServiceStatusSnapshot {
-            is_active: true, active_generation: Some(5),
-            service_state: ServiceLifecycleState::Running, core_pid: Some(100),
-            core_started_at: Some(10), last_core_exit_reason: None, restart_count: 0,
-            last_recovery_at: None, desired_core_should_be_running: true,
-            desired_generation: 5, desired_updated_at: 10, desired_persistence_error: None,
+            is_active: true,
+            active_generation: Some(5),
+            service_state: ServiceLifecycleState::Running,
+            core_pid: Some(100),
+            core_started_at: Some(10),
+            last_core_exit_reason: None,
+            restart_count: 0,
+            last_recovery_at: None,
+            desired_core_should_be_running: true,
+            desired_generation: 5,
+            desired_updated_at: 10,
+            desired_persistence_error: None,
         };
         assert_eq!(Generation::from_status(5, &state)?, Some(generation(5, 100, 10, 0)));
         assert!(Generation::from_status(6, &state).is_err());

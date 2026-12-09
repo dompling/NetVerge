@@ -57,12 +57,19 @@ pub struct MitmTrustStatus {
 
 impl MitmTrustStatus {
     fn new(fingerprint: Option<String>, assessment: MitmTrustAssessment) -> Self {
-        Self { fingerprint, user_store: MitmStoreMatch::Unknown, system_store: MitmStoreMatch::Unknown, assessment }
+        Self {
+            fingerprint,
+            user_store: MitmStoreMatch::Unknown,
+            system_store: MitmStoreMatch::Unknown,
+            assessment,
+        }
     }
 }
 
 pub(super) fn ca_der(ca: &MitmPublicCa) -> Result<Vec<u8>> {
-    let encoded = ca.pem.strip_prefix("-----BEGIN CERTIFICATE-----\n")
+    let encoded = ca
+        .pem
+        .strip_prefix("-----BEGIN CERTIFICATE-----\n")
         .and_then(|pem| pem.strip_suffix("-----END CERTIFICATE-----\n"))
         .context("invalid MITM CA PEM")?;
     let der = STANDARD.decode(encoded.lines().collect::<String>())?;
@@ -72,7 +79,12 @@ pub(super) fn ca_der(ca: &MitmPublicCa) -> Result<Vec<u8>> {
 }
 
 #[cfg(any(windows, test))]
-fn membership_assessment(user: MitmStoreMatch, system: MitmStoreMatch, denied: bool, deny_unknown: bool) -> MitmTrustAssessment {
+fn membership_assessment(
+    user: MitmStoreMatch,
+    system: MitmStoreMatch,
+    denied: bool,
+    deny_unknown: bool,
+) -> MitmTrustAssessment {
     use MitmStoreMatch::{Absent, Present};
     if denied {
         MitmTrustAssessment::ExplicitlyDistrusted
@@ -92,15 +104,19 @@ fn windows_store_match(name: &str, location: u32, der: &[u8]) -> MitmStoreMatch 
     use std::ptr;
     use windows_sys::Win32::Foundation::{CRYPT_E_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Cryptography::{
-        CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
-        CertCloseStore, CertEnumCertificatesInStore, CertFreeCertificateContext, CertOpenStore,
+        CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG, CertCloseStore,
+        CertEnumCertificatesInStore, CertFreeCertificateContext, CertOpenStore,
     };
     let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     // SAFETY: the UTF-16 name remains valid for the synchronous native call.
     let store = unsafe {
-        CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+        CertOpenStore(
+            CERT_STORE_PROV_SYSTEM_W,
+            0,
+            0,
             location | CERT_STORE_OPEN_EXISTING_FLAG | CERT_STORE_READONLY_FLAG,
-            name.as_ptr().cast())
+            name.as_ptr().cast(),
+        )
     };
     if store.is_null() {
         return MitmStoreMatch::Unknown;
@@ -137,34 +153,49 @@ fn windows_store_match(name: &str, location: u32, der: &[u8]) -> MitmStoreMatch 
 
 #[cfg(windows)]
 fn inspect_native(der: &[u8], fingerprint: String) -> MitmTrustStatus {
+    use MitmStoreMatch::{Present, Unknown};
     use windows_sys::Win32::Security::Cryptography::{
         CERT_SYSTEM_STORE_CURRENT_USER_ID, CERT_SYSTEM_STORE_LOCAL_MACHINE_ID, CERT_SYSTEM_STORE_LOCATION_SHIFT,
     };
-    use MitmStoreMatch::{Present, Unknown};
     let user = CERT_SYSTEM_STORE_CURRENT_USER_ID << CERT_SYSTEM_STORE_LOCATION_SHIFT;
     let machine = CERT_SYSTEM_STORE_LOCAL_MACHINE_ID << CERT_SYSTEM_STORE_LOCATION_SHIFT;
     let user_store = windows_store_match("Root", user, der);
     let system_store = windows_store_match("Root", machine, der);
     let denied_user = windows_store_match("Disallowed", user, der);
     let denied_machine = windows_store_match("Disallowed", machine, der);
-    let assessment = membership_assessment(user_store, system_store,
+    let assessment = membership_assessment(
+        user_store,
+        system_store,
         denied_user == Present || denied_machine == Present,
-        denied_user == Unknown || denied_machine == Unknown);
+        denied_user == Unknown || denied_machine == Unknown,
+    );
     // Logical CurrentUser Root may inherit LocalMachine roots. Membership
     // is not ownership and is not proof of successful TLS chain validation.
-    MitmTrustStatus { fingerprint: Some(fingerprint), user_store, system_store, assessment }
+    MitmTrustStatus {
+        fingerprint: Some(fingerprint),
+        user_store,
+        system_store,
+        assessment,
+    }
 }
 
 #[cfg(target_os = "macos")]
 fn inspect_native(der: &[u8], fingerprint: String) -> MitmTrustStatus {
-    use security_framework::{certificate::SecCertificate, policy::SecPolicy, trust::SecTrust, trust_settings::{Domain, TrustSettings}};
+    use security_framework::{
+        certificate::SecCertificate,
+        policy::SecPolicy,
+        trust::SecTrust,
+        trust_settings::{Domain, TrustSettings},
+    };
     fn membership(der: &[u8], domain: Domain) -> MitmStoreMatch {
         match TrustSettings::new(domain).iter() {
-            Ok(mut certs) => if certs.any(|cert| cert.to_der() == der) {
-                MitmStoreMatch::Present
-            } else {
-                MitmStoreMatch::Absent
-            },
+            Ok(mut certs) => {
+                if certs.any(|cert| cert.to_der() == der) {
+                    MitmStoreMatch::Present
+                } else {
+                    MitmStoreMatch::Absent
+                }
+            }
             Err(_) => MitmStoreMatch::Unknown,
         }
     }
@@ -180,16 +211,24 @@ fn inspect_native(der: &[u8], fingerprint: String) -> MitmTrustStatus {
         } else {
             MitmTrustAssessment::RootPolicyRejected
         })
-    })().unwrap_or(MitmTrustAssessment::Unknown);
+    })()
+    .unwrap_or(MitmTrustAssessment::Unknown);
     // Basic X.509 policy on the root does not prove TLS for every leaf/hostname.
-    MitmTrustStatus { fingerprint: Some(fingerprint), user_store, system_store, assessment }
+    MitmTrustStatus {
+        fingerprint: Some(fingerprint),
+        user_store,
+        system_store,
+        assessment,
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn inspect_native(_der: &[u8], fingerprint: String) -> MitmTrustStatus {
     MitmTrustStatus {
-        fingerprint: Some(fingerprint), user_store: MitmStoreMatch::Unsupported,
-        system_store: MitmStoreMatch::Unsupported, assessment: MitmTrustAssessment::Unsupported,
+        fingerprint: Some(fingerprint),
+        user_store: MitmStoreMatch::Unsupported,
+        system_store: MitmStoreMatch::Unsupported,
+        assessment: MitmTrustAssessment::Unsupported,
     }
 }
 
@@ -221,8 +260,17 @@ pub(crate) async fn inspect() -> MitmTrustStatus {
 
 async fn write_new_public_ca(path: &Path, ca: &MitmPublicCa) -> Result<()> {
     ca_der(ca)?;
-    ensure!(path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("crt") || ext.eq_ignore_ascii_case("pem")), "choose a .crt or .pem certificate file");
-    let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(path).await
+    ensure!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("crt") || ext.eq_ignore_ascii_case("pem")),
+        "choose a .crt or .pem certificate file"
+    );
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await
         .context("cannot create certificate file; choose a new filename")?;
     file.write_all(ca.pem.as_bytes()).await?;
     file.sync_all().await?;
@@ -236,19 +284,24 @@ pub(crate) async fn export() -> Result<bool> {
         .set_title("Export NetVerge public CA")
         .add_filter("Public certificate", &["crt", "pem"])
         .set_file_name("NetVerge-CA.crt")
-        .save_file().await;
+        .save_file()
+        .await;
     let Some(file) = file else { return Ok(false) };
-    ensure!(public_ca().is_some_and(|current| current.sha256_fingerprint == ca.sha256_fingerprint),
-        "MITM CA changed while exporting; retry");
+    ensure!(
+        public_ca().is_some_and(|current| current.sha256_fingerprint == ca.sha256_fingerprint),
+        "MITM CA changed while exporting; retry"
+    );
     write_new_public_ca(file.path(), &ca).await?;
     Ok(true)
 }
 
-
 // The frontend may identify the current public CA, never supply a certificate,
 // executable path, store name, or arbitrary arguments.
 fn management_identity(ca: &MitmPublicCa, expected_fingerprint: &str) -> Result<()> {
-    ensure!(ca.sha256_fingerprint == expected_fingerprint, "MITM CA changed; refresh certificate status");
+    ensure!(
+        ca.sha256_fingerprint == expected_fingerprint,
+        "MITM CA changed; refresh certificate status"
+    );
     ca_der(ca)?;
     Ok(())
 }
@@ -264,9 +317,15 @@ fn launch_native_manager() -> Result<()> {
     let system = PathBuf::from(OsString::from_wide(&buffer[..len]));
     let mmc = system.join("mmc.exe");
     let console = system.join("certmgr.msc");
-    ensure!(mmc.is_file() && console.is_file(), "Windows certificate manager unavailable");
+    ensure!(
+        mmc.is_file() && console.is_file(),
+        "Windows certificate manager unavailable"
+    );
     // certmgr.msc opens the current user's stores. Do not request elevation.
-    Command::new(mmc).arg(console).spawn().context("failed to open Windows certificate manager")?;
+    Command::new(mmc)
+        .arg(console)
+        .spawn()
+        .context("failed to open Windows certificate manager")?;
     Ok(())
 }
 
@@ -276,9 +335,14 @@ fn launch_native_manager() -> Result<()> {
     let app = [
         "/System/Library/CoreServices/Applications/Keychain Access.app",
         "/System/Applications/Utilities/Keychain Access.app",
-    ].into_iter().find(|candidate| Path::new(candidate).is_dir())
-        .context("macOS Keychain Access unavailable")?;
-    let status = Command::new("/usr/bin/open").arg("-a").arg(app).status()
+    ]
+    .into_iter()
+    .find(|candidate| Path::new(candidate).is_dir())
+    .context("macOS Keychain Access unavailable")?;
+    let status = Command::new("/usr/bin/open")
+        .arg("-a")
+        .arg(app)
+        .status()
         .context("failed to open Keychain Access")?;
     ensure!(status.success(), "macOS certificate manager did not open");
     Ok(())
@@ -290,8 +354,13 @@ fn launch_native_manager() -> Result<()> {
 }
 
 pub(crate) async fn open_manager(expected_fingerprint: String) -> Result<bool> {
-    ensure!(cfg!(any(windows, target_os = "macos")), "native certificate management is deferred on this platform");
-    let _permit = MANAGEMENT.try_acquire().context("certificate management already running")?;
+    ensure!(
+        cfg!(any(windows, target_os = "macos")),
+        "native certificate management is deferred on this platform"
+    );
+    let _permit = MANAGEMENT
+        .try_acquire()
+        .context("certificate management already running")?;
     let ca = public_ca().context("no verified MITM public certificate is available")?;
     management_identity(&ca, &expected_fingerprint)?;
     let description = format!(
@@ -303,13 +372,16 @@ pub(crate) async fn open_manager(expected_fingerprint: String) -> Result<bool> {
         .set_description(description)
         .set_level(rfd::MessageLevel::Warning)
         .set_buttons(rfd::MessageButtons::OkCancel)
-        .show().await;
+        .show()
+        .await;
     if answer != rfd::MessageDialogResult::Ok {
         return Ok(false);
     }
     let current = public_ca().context("MITM CA unavailable; refresh certificate status")?;
     management_identity(&current, &expected_fingerprint)?;
-    tokio::task::spawn_blocking(launch_native_manager).await.context("certificate manager task failed")??;
+    tokio::task::spawn_blocking(launch_native_manager)
+        .await
+        .context("certificate manager task failed")??;
     Ok(true)
 }
 
@@ -320,11 +392,26 @@ mod tests {
     #[test]
     fn native_membership_is_not_ownership_or_full_tls_trust() {
         use MitmStoreMatch::{Absent, Present, Unknown};
-        assert_eq!(membership_assessment(Present, Absent, false, false), MitmTrustAssessment::PresentUnverified);
-        assert_eq!(membership_assessment(Present, Present, true, false), MitmTrustAssessment::ExplicitlyDistrusted);
-        assert_eq!(membership_assessment(Present, Absent, false, true), MitmTrustAssessment::Unknown);
-        assert_eq!(membership_assessment(Absent, Unknown, false, false), MitmTrustAssessment::Unknown);
-        assert_eq!(membership_assessment(Absent, Absent, false, false), MitmTrustAssessment::NotFoundInCheckedStores);
+        assert_eq!(
+            membership_assessment(Present, Absent, false, false),
+            MitmTrustAssessment::PresentUnverified
+        );
+        assert_eq!(
+            membership_assessment(Present, Present, true, false),
+            MitmTrustAssessment::ExplicitlyDistrusted
+        );
+        assert_eq!(
+            membership_assessment(Present, Absent, false, true),
+            MitmTrustAssessment::Unknown
+        );
+        assert_eq!(
+            membership_assessment(Absent, Unknown, false, false),
+            MitmTrustAssessment::Unknown
+        );
+        assert_eq!(
+            membership_assessment(Absent, Absent, false, false),
+            MitmTrustAssessment::NotFoundInCheckedStores
+        );
     }
 
     // Public-only test fixture, generated for this test; its key was discarded.
@@ -338,7 +425,10 @@ mod tests {
         management_identity(&ca, &ca.sha256_fingerprint)?;
         assert!(management_identity(&ca, "").is_err());
         assert!(management_identity(&ca, &"0".repeat(64)).is_err());
-        let tampered = MitmPublicCa { sha256_fingerprint: ca.sha256_fingerprint.clone(), pem: "not a certificate".into() };
+        let tampered = MitmPublicCa {
+            sha256_fingerprint: ca.sha256_fingerprint.clone(),
+            pem: "not a certificate".into(),
+        };
         assert!(management_identity(&tampered, &ca.sha256_fingerprint).is_err());
         Ok(())
     }
@@ -358,11 +448,15 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path)?, ca.pem);
             assert!(write_new_public_ca(&wrong_extension, &ca).await.is_err());
             assert!(!wrong_extension.exists());
-            let tampered = MitmPublicCa { sha256_fingerprint: "invalid".into(), pem: ca.pem.clone() };
+            let tampered = MitmPublicCa {
+                sha256_fingerprint: "invalid".into(),
+                pem: ca.pem.clone(),
+            };
             assert!(write_new_public_ca(&invalid, &tampered).await.is_err());
             assert!(!invalid.exists());
             Ok::<(), anyhow::Error>(())
-        }.await;
+        }
+        .await;
         let cleanup = std::fs::remove_dir_all(&dir);
         result?;
         cleanup?;

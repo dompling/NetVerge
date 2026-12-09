@@ -221,7 +221,8 @@ impl CoreManager {
             crate::core::owner_identity::current_user_pipe_sddl()?,
         );
         let command = if let Some(launch) = route_launch.as_ref() {
-            command.env("NETVERGE_CORE_CONTROL_PORT", launch.port().to_string())
+            command
+                .env("NETVERGE_CORE_CONTROL_PORT", launch.port().to_string())
                 .env("NETVERGE_CORE_CONTROL_SECRET", launch.secret())
         } else {
             command
@@ -386,12 +387,22 @@ impl CoreManager {
     pub(super) async fn start_core_by_service_with_config(&self, config_file: &Path) -> Result<()> {
         use crate::core::mitm::route_runtime;
         let guarded = route_runtime::service_requested();
-        anyhow::ensure!(!route_runtime::requested() || guarded, "the original-route development configuration requires an explicit guarded service opt-in");
+        anyhow::ensure!(
+            !route_runtime::requested() || guarded,
+            "the original-route development configuration requires an explicit guarded service opt-in"
+        );
         #[cfg(not(all(windows, feature = "netverge-windows-test")))]
-        anyhow::ensure!(!guarded, "guarded MITM service mode requires a NetVerge Windows development build");
+        anyhow::ensure!(
+            !guarded,
+            "guarded MITM service mode requires a NetVerge Windows development build"
+        );
         #[cfg(all(windows, feature = "netverge-windows-test"))]
         let guarded_launch = match guarded {
-            true => Some(route_runtime::installed_service::prepare().await.inspect_err(route_runtime::report_service_failure)?),
+            true => Some(
+                route_runtime::installed_service::prepare()
+                    .await
+                    .inspect_err(route_runtime::report_service_failure)?,
+            ),
             false => None,
         };
         crate::core::mitm::ensure_runtime_worker().await?;
@@ -407,7 +418,9 @@ impl CoreManager {
             self.core_started(RunningMode::Service);
             #[cfg(feature = "netverge-windows-test")]
             if let Some(launch) = guarded_launch {
-                let readiness = self.current_core_readiness_generation().context("guarded service core is not ready")?;
+                let readiness = self
+                    .current_core_readiness_generation()
+                    .context("guarded service core is not ready")?;
                 let proof = service::active_service_session()?;
                 route_runtime::installed_service::attach(launch, readiness, proof).await;
             }

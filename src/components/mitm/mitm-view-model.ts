@@ -1,4 +1,7 @@
-import type { MitmStatus_Serialize, MitmTrustStatus_Serialize } from '@/services/bindings'
+import type {
+  MitmStatus_Serialize,
+  MitmTrustStatus_Serialize,
+} from '@/services/bindings'
 
 export interface MitmSnapshot {
   status: MitmStatus_Serialize

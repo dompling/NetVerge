@@ -27,7 +27,10 @@ impl CoreState {
 
     pub(crate) fn verify_pending(&self) -> Result<()> {
         self.verify_protocol()?;
-        ensure!(self.awaiting_selection && !self.enabled && self.hosts.is_empty(), "fresh service core did not confirm guarded startup");
+        ensure!(
+            self.awaiting_selection && !self.enabled && self.hosts.is_empty(),
+            "fresh service core did not confirm guarded startup"
+        );
         Ok(())
     }
 
@@ -41,7 +44,10 @@ impl CoreState {
         }
         ensure!(self.enabled == enabled, "MITM selection is not settled");
         let expected = if enabled { hosts } else { &[] };
-        ensure!(same_hosts(&self.hosts, expected), "MITM controller scope differs from committed selection");
+        ensure!(
+            same_hosts(&self.hosts, expected),
+            "MITM controller scope differs from committed selection"
+        );
         Ok(())
     }
 }
@@ -52,10 +58,12 @@ mod tests {
 
     #[test]
     fn pending_is_never_the_same_as_confirmed_disabled() -> Result<()> {
-        let pending: CoreState = serde_json::from_str(r#"{"protocol":1,"enabled":false,"hosts":[],"awaitingSelection":true}"#)?;
+        let pending: CoreState =
+            serde_json::from_str(r#"{"protocol":1,"enabled":false,"hosts":[],"awaitingSelection":true}"#)?;
         pending.verify_pending()?;
         assert!(pending.verify_selection(false, &[]).is_err());
-        let contradictory: CoreState = serde_json::from_str(r#"{"protocol":1,"enabled":true,"hosts":["a.test"],"awaitingSelection":true}"#)?;
+        let contradictory: CoreState =
+            serde_json::from_str(r#"{"protocol":1,"enabled":true,"hosts":["a.test"],"awaitingSelection":true}"#)?;
         assert!(contradictory.verify_pending().is_err());
         assert!(contradictory.verify_selection(true, &["a.test".into()]).is_err());
         let disabled: CoreState = serde_json::from_str(r#"{"protocol":1,"enabled":false,"hosts":[]}"#)?;
@@ -69,7 +77,11 @@ mod tests {
         let active: CoreState = serde_json::from_str(r#"{"protocol":1,"enabled":true,"hosts":["a.test","b.test"]}"#)?;
         active.verify_selection(true, &["b.test".into(), "a.test".into()])?;
         assert!(active.verify_selection(true, &["a.test".into()]).is_err());
-        assert!(active.verify_selection(true, &["a.test".into(), "a.test".into()]).is_err());
+        assert!(
+            active
+                .verify_selection(true, &["a.test".into(), "a.test".into()])
+                .is_err()
+        );
         assert!(active.verify_selection(false, &[]).is_err());
         Ok(())
     }

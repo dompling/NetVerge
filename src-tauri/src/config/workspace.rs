@@ -87,7 +87,10 @@ fn valid_single_filename(name: &str) -> bool {
         && !name.contains(['/', '\\', ':'])
         && !name.ends_with(['.', ' '])
         && !is_windows_reserved_stem(name)
-        && matches!((components.next(), components.next()), (Some(Component::Normal(_)), None))
+        && matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        )
 }
 
 pub(crate) fn validate_profile_rel_file(uid: Option<&str>, file: &str) -> Result<()> {
@@ -108,11 +111,7 @@ pub(crate) fn validate_profile_rel_file(uid: Option<&str>, file: &str) -> Result
     Ok(())
 }
 
-pub(crate) fn resolve_profile_file_in_dir(
-    profiles_dir: &Path,
-    uid: Option<&str>,
-    file: &str,
-) -> Result<PathBuf> {
+pub(crate) fn resolve_profile_file_in_dir(profiles_dir: &Path, uid: Option<&str>, file: &str) -> Result<PathBuf> {
     validate_profile_rel_file(uid, file)?;
     ensure_not_symlink_or_reparse(profiles_dir)?;
     if let Some(owner_uid) = file.strip_suffix("/config.yaml") {
@@ -217,10 +216,7 @@ pub(crate) fn migrate_flat_profiles_in_dir(
             changed = true;
         }
     }
-    let still_referenced: HashSet<&str> = items
-        .iter()
-        .filter_map(|item| item.file.as_deref())
-        .collect();
+    let still_referenced: HashSet<&str> = items.iter().filter_map(|item| item.file.as_deref()).collect();
     let obsolete = candidates
         .into_iter()
         .filter(|(name, _)| !still_referenced.contains(name.as_str()))
@@ -239,7 +235,10 @@ pub(crate) fn validate_workspace_asset_path(rel_path: &str) -> Result<()> {
         "invalid profile-relative asset path \"{rel_path}\""
     );
     ensure!(
-        rel_path.split('/').enumerate().all(|(i, s)| i < MAX_ASSET_DEPTH && valid_single_filename(s)),
+        rel_path
+            .split('/')
+            .enumerate()
+            .all(|(i, s)| i < MAX_ASSET_DEPTH && valid_single_filename(s)),
         "invalid segment in profile-relative asset path \"{rel_path}\""
     );
     Ok(())
@@ -395,21 +394,26 @@ mod tests {
             assert_eq!(profiles.get_item("m100")?.file.as_deref(), Some("m100.yaml"));
             assert!(dir.join("m100.yaml").is_file());
             assert!(!dir.join("R200.yaml").exists());
-            assert_eq!(std::fs::read(dir.join("R200").join("config.yaml"))?, b"proxies: [{name: old}]\n");
+            assert_eq!(
+                std::fs::read(dir.join("R200").join("config.yaml"))?,
+                b"proxies: [{name: old}]\n"
+            );
 
             // Adjacent local modules/scripts survive remote subscription refreshes.
             let mod_dir = dir.join("R200").join("modules").join("api-debug");
             std::fs::create_dir_all(&mod_dir)?;
             std::fs::write(mod_dir.join("module.yaml"), b"kind: netverge-module\n")?;
-            write_profile_file_in_dir(&dir, Some("R200"), "R200/config.yaml", b"proxies: [{name: refreshed}]\n")?;
+            write_profile_file_in_dir(
+                &dir,
+                Some("R200"),
+                "R200/config.yaml",
+                b"proxies: [{name: refreshed}]\n",
+            )?;
             assert_eq!(
                 std::fs::read(dir.join("R200").join("config.yaml"))?,
                 b"proxies: [{name: refreshed}]\n"
             );
-            assert_eq!(
-                std::fs::read(mod_dir.join("module.yaml"))?,
-                b"kind: netverge-module\n"
-            );
+            assert_eq!(std::fs::read(mod_dir.join("module.yaml"))?, b"kind: netverge-module\n");
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(&dir);
@@ -442,7 +446,10 @@ mod tests {
                 "C:config.yaml",
                 "CON.js",
             ] {
-                assert!(resolve_workspace_asset(&ws_a, invalid).is_err(), "expected rejection for {invalid}");
+                assert!(
+                    resolve_workspace_asset(&ws_a, invalid).is_err(),
+                    "expected rejection for {invalid}"
+                );
             }
             assert!(validate_profile_rel_file(Some("prof-a"), "prof-b/config.yaml").is_err());
 

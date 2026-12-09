@@ -16,7 +16,9 @@ pub(super) struct LocalRuleContext {
 }
 
 fn valid_mime_token(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
 }
 
 fn valid_content_type(ct: &str) -> bool {
@@ -58,7 +60,9 @@ pub(super) fn compile_local_action(
 ) -> Result<(LocalResponseRule, Option<String>)> {
     let payload_key = if is_mock { "body" } else { "file" };
     for key in action.keys() {
-        let Some(k) = key.as_str() else { bail!("non-string local response action key") };
+        let Some(k) = key.as_str() else {
+            bail!("non-string local response action key")
+        };
         ensure!(
             matches!(k, "status" | "content-type" | "headers") || k == payload_key,
             "unsupported {} action key '{k}'",
@@ -73,13 +77,18 @@ pub(super) fn compile_local_action(
             .ok_or_else(|| anyhow::anyhow!("local response status must be an integer"))?,
     };
     ensure!(
-        matches!(status, 200 | 201 | 202 | 204 | 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503),
+        matches!(
+            status,
+            200 | 201 | 202 | 204 | 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503
+        ),
         "unsupported local response status {status}"
     );
     let explicit_ct = match action.get("content-type") {
         None => None,
         Some(v) => {
-            let ct = v.as_str().ok_or_else(|| anyhow::anyhow!("content-type must be a string"))?;
+            let ct = v
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("content-type must be a string"))?;
             ensure!(valid_content_type(ct), "invalid content-type '{ct}'");
             Some(ct.to_owned())
         }
@@ -114,7 +123,10 @@ pub(super) fn compile_local_action(
         let Some(body) = action.get("body").and_then(serde_yaml_ng::Value::as_str) else {
             bail!("mock action requires string `body`");
         };
-        ensure!(body.len() <= MAX_INLINE_MOCK_BYTES, "inline mock body exceeds 16384 bytes");
+        ensure!(
+            body.len() <= MAX_INLINE_MOCK_BYTES,
+            "inline mock body exceeds 16384 bytes"
+        );
         let sha = sha256_hex(body.as_bytes());
         if !body.is_empty() {
             inline_blobs.insert(sha.clone(), body.as_bytes().to_vec());

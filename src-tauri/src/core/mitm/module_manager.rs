@@ -17,8 +17,8 @@ use crate::config::workspace::{
 };
 
 mod script_authorization;
-pub(crate) mod subscription;
 pub(in crate::core::mitm) mod script_bridge;
+pub(crate) mod subscription;
 use script_authorization::{ScriptAuthorizations, script_pins_valid};
 
 const MAX_COMPILED_PER_PHASE: usize = 16;
@@ -26,7 +26,8 @@ pub(crate) const COMPILED_MODULE_FILE: &str = "compiled-module-rules.json";
 const APPROVED_BLOBS_DIR: &str = "approved-blobs";
 
 static SNAPSHOT_REVISION: AtomicU32 = AtomicU32::new(1);
-static SCRIPT_AUTHORIZATIONS: parking_lot::Mutex<ScriptAuthorizations> = parking_lot::Mutex::new(ScriptAuthorizations::new());
+static SCRIPT_AUTHORIZATIONS: parking_lot::Mutex<ScriptAuthorizations> =
+    parking_lot::Mutex::new(ScriptAuthorizations::new());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -128,8 +129,15 @@ fn read_approval_store(mitm_dir: &Path, profile_uid: &str) -> Result<ProfileAppr
     let path = approval_file(mitm_dir, profile_uid)?;
     let bytes = match super::settings::read_bounded(&path) {
         Ok(bytes) => bytes,
-        Err(err) if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == ErrorKind::NotFound) => {
-            return Ok(ProfileApprovalStore { version: 1, ..ProfileApprovalStore::default() });
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == ErrorKind::NotFound) =>
+        {
+            return Ok(ProfileApprovalStore {
+                version: 1,
+                ..ProfileApprovalStore::default()
+            });
         }
         Err(err) => return Err(err),
     };
@@ -173,7 +181,10 @@ fn stage_approved_blobs(mitm_dir: &Path, blobs: &BTreeMap<String, Vec<u8>>) -> R
     ensure_not_symlink_or_reparse(mitm_dir)?;
     ensure_not_symlink_or_reparse(&dir)?;
     for (sha, bytes) in blobs {
-        ensure!(valid_hex_sha256(sha) && sha256_hex(bytes) == *sha, "invalid approved blob digest");
+        ensure!(
+            valid_hex_sha256(sha) && sha256_hex(bytes) == *sha,
+            "invalid approved blob digest"
+        );
         let path = dir.join(sha);
         ensure_not_symlink_or_reparse(&path)?;
         write_atomic_private(&path, bytes)?;
@@ -195,8 +206,12 @@ fn prune_unreferenced_blobs(mitm_dir: &Path) {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(raw) = super::settings::read_bounded(&path) else { return };
-            let Ok(store) = serde_json::from_slice::<ProfileApprovalStore>(&raw) else { return };
+            let Ok(raw) = super::settings::read_bounded(&path) else {
+                return;
+            };
+            let Ok(store) = serde_json::from_slice::<ProfileApprovalStore>(&raw) else {
+                return;
+            };
             for rec in store.modules.values() {
                 for local in &rec.approved_rewrites.local {
                     keep.insert(local.body_sha256.clone());
@@ -207,7 +222,9 @@ fn prune_unreferenced_blobs(mitm_dir: &Path) {
             }
         }
     }
-    let Ok(blob_entries) = std::fs::read_dir(&blobs_dir) else { return };
+    let Ok(blob_entries) = std::fs::read_dir(&blobs_dir) else {
+        return;
+    };
     for entry in blob_entries.flatten() {
         let os_name = entry.file_name();
         let Some(name) = os_name.to_str() else { continue };
@@ -268,7 +285,9 @@ pub(crate) fn write_compiled_snapshot_in_dirs(
         local: Vec::new(),
     };
     for mod_id in ordered_ids {
-        let Some(entry) = store.modules.get(mod_id) else { continue };
+        let Some(entry) = store.modules.get(mod_id) else {
+            continue;
+        };
         if !entry.enabled {
             continue;
         }
@@ -327,9 +346,11 @@ pub(crate) fn preview_modules_in_dirs(
         let approved = store.modules.get(&item.id);
         let (enabled, approved_sha256, state) = match approved {
             None => (false, None, ModuleApprovalState::Unapproved),
-            Some(rec) if rec.approved_sha256 != item.content_sha256 || rec.approved_scripts != item.scripts => {
-                (rec.enabled, Some(rec.approved_sha256.clone()), ModuleApprovalState::UpdatePending)
-            }
+            Some(rec) if rec.approved_sha256 != item.content_sha256 || rec.approved_scripts != item.scripts => (
+                rec.enabled,
+                Some(rec.approved_sha256.clone()),
+                ModuleApprovalState::UpdatePending,
+            ),
             Some(rec) if rec.enabled => (true, Some(rec.approved_sha256.clone()), ModuleApprovalState::Active),
             Some(rec) => (false, Some(rec.approved_sha256.clone()), ModuleApprovalState::Disabled),
         };
@@ -346,7 +367,10 @@ pub(crate) fn preview_modules_in_dirs(
             .collect();
         let script_authorization_ready = state == ModuleApprovalState::Active
             && !item.scripts.is_empty()
-            && item.scripts.iter().all(|pin| active_set.contains(pin.entry.condition.host.as_str()))
+            && item
+                .scripts
+                .iter()
+                .all(|pin| active_set.contains(pin.entry.condition.host.as_str()))
             && script_pins_valid(mitm_dir, &item.scripts);
         previews.push(DiscoveredModulePreview {
             id: item.id.clone(),
@@ -365,19 +389,23 @@ pub(crate) fn preview_modules_in_dirs(
             script_count: u32::try_from(item.scripts.len()).unwrap_or(u32::MAX),
             script_authorization_ready,
             script_authorized: false,
-            scripts: item.scripts.iter().map(|pin| ScriptReview {
-                id: pin.entry.id.clone(),
-                phase: pin.entry.kind.clone(),
-                host: pin.entry.condition.host.clone(),
-                path: pin.entry.condition.path.clone(),
-                method: pin.entry.condition.method.clone(),
-                regex: pin.entry.condition.regex.clone(),
-                source_path: pin.entry.script.clone(),
-                source_sha256: pin.source_sha256.clone(),
-                requires_body: pin.entry.requires_body,
-                max_size: pin.entry.max_size.unwrap_or(262_144),
-                timeout: u32::from(pin.entry.timeout.unwrap_or(1)),
-            }).collect(),
+            scripts: item
+                .scripts
+                .iter()
+                .map(|pin| ScriptReview {
+                    id: pin.entry.id.clone(),
+                    phase: pin.entry.kind.clone(),
+                    host: pin.entry.condition.host.clone(),
+                    path: pin.entry.condition.path.clone(),
+                    method: pin.entry.condition.method.clone(),
+                    regex: pin.entry.condition.regex.clone(),
+                    source_path: pin.entry.script.clone(),
+                    source_sha256: pin.source_sha256.clone(),
+                    requires_body: pin.entry.requires_body,
+                    max_size: pin.entry.max_size.unwrap_or(262_144),
+                    timeout: u32::from(pin.entry.timeout.unwrap_or(1)),
+                })
+                .collect(),
         });
     }
     Ok(ProfileModulesView {
@@ -422,11 +450,17 @@ pub(crate) fn set_module_approval_in_dirs(
         );
     } else {
         // Disabling is not an approval of changed files.
-        let entry = store.modules.get_mut(module_id).context("module has no approved revision")?;
+        let entry = store
+            .modules
+            .get_mut(module_id)
+            .context("module has no approved revision")?;
         entry.enabled = false;
     }
     let store_bytes = serde_json::to_vec(&store)?;
-    ensure!(store_bytes.len() as u64 <= super::settings::MAX_YAML, "module approval store exceeds size limit");
+    ensure!(
+        store_bytes.len() as u64 <= super::settings::MAX_YAML,
+        "module approval store exceeds size limit"
+    );
     if enabled {
         stage_approved_blobs(mitm_dir, &found.blobs)?;
     }
@@ -457,11 +491,7 @@ pub(crate) fn sync_for_workspace_snapshot(snapshot: &WorkspaceSnapshot) {
     }
     if let Ok(home) = crate::utils::dirs::app_home_dir() {
         let mitm_dir = home.join("netverge-mitm-dev");
-        let _ = write_compiled_snapshot_in_dirs(
-            &mitm_dir,
-            snapshot.uid.as_deref(),
-            snapshot.root.as_deref(),
-        );
+        let _ = write_compiled_snapshot_in_dirs(&mitm_dir, snapshot.uid.as_deref(), snapshot.root.as_deref());
     }
 }
 
@@ -471,9 +501,15 @@ pub async fn get_profile_modules() -> Result<ProfileModulesView> {
     let hosts = super::route_runtime::configured_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; reload modules");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
         let mut view = preview_modules_in_dirs(&mitm_dir, snap.uid.as_deref(), snap.root.as_deref(), &hosts)?;
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; reload modules");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
         grants.apply(&snap, &mut view);
         Ok(view)
     })
@@ -488,12 +524,21 @@ pub async fn set_module_approval(
 ) -> Result<ProfileModulesView> {
     let mitm_dir = mitm_data_dir()?;
     let snap = active_workspace_snapshot();
-    ensure!(snap.uid.as_deref() == Some(profile_uid.as_str()), "active profile changed; reload modules");
+    ensure!(
+        snap.uid.as_deref() == Some(profile_uid.as_str()),
+        "active profile changed; reload modules"
+    );
     let hosts = super::route_runtime::configured_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; reload modules");
-        let ws_root = snap.root.as_deref().context("active profile has no dedicated workspace")?;
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
+        let ws_root = snap
+            .root
+            .as_deref()
+            .context("active profile has no dedicated workspace")?;
         // Approval/disable is separate from execution consent. Revoke even on
         // an attempted update; approval must never silently carry consent over.
         grants.select(&snap);
@@ -507,7 +552,10 @@ pub async fn set_module_approval(
             enabled,
             &hosts,
         )?;
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; reload modules");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
         grants.apply(&snap, &mut view);
         Ok(view)
     })
@@ -523,18 +571,27 @@ pub async fn set_script_authorization(
     let mitm_dir = mitm_data_dir()?;
     ensure!(valid_module_id(&module_id), "invalid module ID");
     let snap = active_workspace_snapshot();
-    ensure!(snap.uid.as_deref() == Some(profile_uid.as_str()), "active profile changed; reload modules");
+    ensure!(
+        snap.uid.as_deref() == Some(profile_uid.as_str()),
+        "active profile changed; reload modules"
+    );
     let hosts = super::route_runtime::configured_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; reload modules");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
         grants.select(&snap);
         if !authorized {
             // Revocation does not depend on the current source remaining valid.
             grants.revoke(&module_id);
         }
         let mut view = preview_modules_in_dirs(&mitm_dir, snap.uid.as_deref(), snap.root.as_deref(), &hosts)?;
-        ensure!(active_workspace_snapshot() == snap, "active profile changed; reload modules");
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
         grants.apply(&snap, &mut view);
         if authorized {
             grants.authorize(&snap, &view, &module_id, &expected_sha256)?;
