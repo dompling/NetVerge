@@ -42,41 +42,47 @@ export const commands = {
   /**  Read-only MITM state; no configuration or process changes. */
   getMitmStatus: () => __TAURI_INVOKE<MitmStatus_Serialize>('get_mitm_status'),
   /**  Save the guarded service preference for the next complete app start. */
-  setMitmServiceMode: (enabled: boolean) => __TAURI_INVOKE<null>('set_mitm_service_mode', { enabled }),
+  setMitmServiceMode: (enabled: boolean) =>
+    __TAURI_INVOKE<null>('set_mitm_service_mode', { enabled }),
   getResponseHeaderRules: () =>
-    __TAURI_INVOKE<ResponseHeaderRule[]>('get_response_header_rules'),
+    __TAURI_INVOKE<ResponseHeaderRule_Serialize[]>('get_response_header_rules'),
   saveResponseHeaderRules: (
-    expected: ResponseHeaderRule[],
-    rules: ResponseHeaderRule[],
-  ) =>
-    __TAURI_INVOKE<null>('save_response_header_rules', { expected, rules }),
-  getResponseHeaderHits: () => __TAURI_INVOKE<number | null>('get_response_header_hits'),
+    expected: ResponseHeaderRule_Deserialize[],
+    rules: ResponseHeaderRule_Deserialize[],
+  ) => __TAURI_INVOKE<null>('save_response_header_rules', { expected, rules }),
+  getResponseHeaderHits: () =>
+    __TAURI_INVOKE<number | null>('get_response_header_hits'),
   getRequestHeaderRules: () =>
-    __TAURI_INVOKE<ResponseHeaderRule[]>('get_request_header_rules'),
+    __TAURI_INVOKE<ResponseHeaderRule_Serialize[]>('get_request_header_rules'),
   saveRequestHeaderRules: (
-    expected: ResponseHeaderRule[],
-    rules: ResponseHeaderRule[],
-  ) =>
-    __TAURI_INVOKE<null>('save_request_header_rules', { expected, rules }),
-  getRequestHeaderHits: () => __TAURI_INVOKE<number | null>('get_request_header_hits'),
-  getUrlPathRules: () => __TAURI_INVOKE<UrlPathRule[]>('get_url_path_rules'),
-  saveUrlPathRules: (expected: UrlPathRule[], rules: UrlPathRule[]) =>
-    __TAURI_INVOKE<null>('save_url_path_rules', { expected, rules }),
+    expected: ResponseHeaderRule_Deserialize[],
+    rules: ResponseHeaderRule_Deserialize[],
+  ) => __TAURI_INVOKE<null>('save_request_header_rules', { expected, rules }),
+  getRequestHeaderHits: () =>
+    __TAURI_INVOKE<number | null>('get_request_header_hits'),
+  getUrlPathRules: () =>
+    __TAURI_INVOKE<UrlPathRule_Serialize[]>('get_url_path_rules'),
+  saveUrlPathRules: (
+    expected: UrlPathRule_Deserialize[],
+    rules: UrlPathRule_Deserialize[],
+  ) => __TAURI_INVOKE<null>('save_url_path_rules', { expected, rules }),
   getUrlPathHits: () => __TAURI_INVOKE<number | null>('get_url_path_hits'),
   getResponseBodyRules: () =>
-    __TAURI_INVOKE<ResponseBodyRule[]>('get_response_body_rules'),
+    __TAURI_INVOKE<ResponseBodyRule_Serialize[]>('get_response_body_rules'),
   saveResponseBodyRules: (
-    expected: ResponseBodyRule[],
-    rules: ResponseBodyRule[],
-  ) =>
-    __TAURI_INVOKE<null>('save_response_body_rules', { expected, rules }),
+    expected: ResponseBodyRule_Deserialize[],
+    rules: ResponseBodyRule_Deserialize[],
+  ) => __TAURI_INVOKE<null>('save_response_body_rules', { expected, rules }),
   getResponseBodyHits: () =>
     __TAURI_INVOKE<number | null>('get_response_body_hits'),
-  getMitmRecentRequests: () => __TAURI_INVOKE<RecentRequest[]>('get_mitm_recent_requests'),
+  getMitmRecentRequests: () =>
+    __TAURI_INVOKE<RecentRequest_Serialize[]>('get_mitm_recent_requests'),
   getMitmRewriteDiagnostics: () =>
-    __TAURI_INVOKE<RewritePhaseDiagnostic[]>('get_mitm_rewrite_diagnostics'),
+    __TAURI_INVOKE<RewritePhaseDiagnostic_Serialize[]>(
+      'get_mitm_rewrite_diagnostics',
+    ),
   getMitmProfileModules: () =>
-    __TAURI_INVOKE<ProfileModulesView>('get_mitm_profile_modules'),
+    __TAURI_INVOKE<ProfileModulesView_Serialize>('get_mitm_profile_modules'),
   previewMitmModuleSubscription: (profileUid: string, source: string) =>
     __TAURI_INVOKE<ModuleSubscriptionPreview_Serialize>(
       'preview_mitm_module_subscription',
@@ -88,7 +94,7 @@ export const commands = {
     expectedSha256: string,
     enabled: boolean,
   ) =>
-    __TAURI_INVOKE<ProfileModulesView>('set_mitm_module_approval', {
+    __TAURI_INVOKE<ProfileModulesView_Serialize>('set_mitm_module_approval', {
       profileUid,
       moduleId,
       expectedSha256,
@@ -100,19 +106,24 @@ export const commands = {
     expectedSha256: string,
     authorized: boolean,
   ) =>
-    __TAURI_INVOKE<ProfileModulesView>('set_mitm_script_authorization', {
-      profileUid,
-      moduleId,
-      expectedSha256,
-      authorized,
-    }),
+    __TAURI_INVOKE<ProfileModulesView_Serialize>(
+      'set_mitm_script_authorization',
+      { profileUid, moduleId, expectedSha256, authorized },
+    ),
   replayMitmRequest: (
     id: number,
     completedAt: string,
     expectedMethod: string,
     expectedUrl: string,
-  ) => __TAURI_INVOKE<number>('replay_mitm_request', { id, completedAt, expectedMethod, expectedUrl }),
-  armMitmResponsePreview: () => __TAURI_INVOKE<null>('arm_mitm_response_preview'),
+  ) =>
+    __TAURI_INVOKE<number>('replay_mitm_request', {
+      id,
+      completedAt,
+      expectedMethod,
+      expectedUrl,
+    }),
+  armMitmResponsePreview: () =>
+    __TAURI_INVOKE<null>('arm_mitm_response_preview'),
   clearMitmRecentRequests: () =>
     __TAURI_INVOKE<null>('clear_mitm_recent_requests'),
   /**  Returns the last verified public CA only. Never installs trust or exports a private key. */
@@ -355,6 +366,50 @@ export type CoreUpgradeReport = {
 export type DelayHistory = {
   time: string
   delay: number
+}
+
+export type DiscoveredModulePreview =
+  | DiscoveredModulePreview_Serialize
+  | DiscoveredModulePreview_Deserialize
+
+export type DiscoveredModulePreview_Deserialize = {
+  id: string
+  name: string
+  version: string
+  description?: string | null
+  author?: string | null
+  manifestPath: string
+  contentSha256: string
+  approvedSha256?: string | null
+  enabled: boolean
+  state: ModuleApprovalState
+  proposedHostnames: string[]
+  missingMitmHostnames: string[]
+  rewriteCount: number
+  scriptCount: number
+  scriptAuthorizationReady: boolean
+  scriptAuthorized: boolean
+  scripts: ScriptReview_Deserialize[]
+}
+
+export type DiscoveredModulePreview_Serialize = {
+  id: string
+  name: string
+  version: string
+  description: string | null
+  author: string | null
+  manifestPath: string
+  contentSha256: string
+  approvedSha256: string | null
+  enabled: boolean
+  state: ModuleApprovalState
+  proposedHostnames: string[]
+  missingMitmHostnames: string[]
+  rewriteCount: number
+  scriptCount: number
+  scriptAuthorizationReady: boolean
+  scriptAuthorized: boolean
+  scripts: ScriptReview_Serialize[]
 }
 
 export type DnsOverrideOutcome =
@@ -724,123 +779,6 @@ export type MitmConfigView_Serialize = {
   policies: string[]
 }
 
-export type RecentRequest = {
-  id: number
-  method: string
-  host: string
-  path: string
-  requestRule: boolean
-  responseRule: boolean
-  pathRule: boolean
-  bodyRule: boolean
-  localRule?: boolean | null
-  matchedRuleIds?: string[] | null
-  status: number
-  completedAt: string
-  durationMs: number
-  requestHeaders: [string, string][]
-  responseHeaders: [string, string][]
-  responsePreview?: string | null
-}
-
-export type RewritePhaseDiagnostic = {
-  phase: string
-  revision: number
-  activeRules: number
-  error: string | null
-  ruleHits: Partial<{ [key in string]: number }>
-}
-
-export type ModuleApprovalState =
-  | 'unapproved'
-  | 'active'
-  | 'disabled'
-  | 'update_pending'
-
-export type ModuleDiagnostic = {
-  manifestPath: string
-  line: number | null
-  message: string
-}
-
-export type DiscoveredModulePreview = {
-  id: string
-  name: string
-  version: string
-  description: string | null
-  author: string | null
-  manifestPath: string
-  contentSha256: string
-  approvedSha256: string | null
-  enabled: boolean
-  state: ModuleApprovalState
-  proposedHostnames: string[]
-  missingMitmHostnames: string[]
-  rewriteCount: number
-  scriptCount: number
-  scriptAuthorizationReady: boolean
-  scriptAuthorized: boolean
-  scripts: ScriptReview[]
-}
-
-export type ScriptReview = {
-  id: string
-  phase: string
-  host: string
-  path: string | null
-  method: string | null
-  regex: string | null
-  sourcePath: string
-  sourceSha256: string
-  requiresBody: boolean
-  maxSize: number
-  timeout: number
-}
-
-export type ProfileModulesView = {
-  profileUid: string | null
-  modules: DiscoveredModulePreview[]
-  diagnostics: ModuleDiagnostic[]
-}
-
-export type ResponseBodyRule = {
-  id?: string | null
-  source?: string | null
-  enabled: boolean
-  host: string
-  path: string
-  method?: string | null
-  regex?: string | null
-  search: string
-  value: string
-  match_whole?: boolean | null
-}
-
-export type UrlPathRule = {
-  id?: string | null
-  source?: string | null
-  enabled: boolean
-  host: string
-  path: string
-  method?: string | null
-  regex?: string | null
-  target: string
-  remove_query?: string[] | null
-}
-
-export type ResponseHeaderRule = {
-  id?: string | null
-  source?: string | null
-  enabled: boolean
-  host: string
-  path: string
-  method?: string | null
-  regex?: string | null
-  header: string
-  value: string
-  remove?: boolean | null
-}
-
 export type MitmPublicCa = {
   sha256Fingerprint: string
   pem: string
@@ -881,9 +819,9 @@ export type MitmStatus_Serialize = {
   recoveryAttempts: number
   maxRecoveryAttempts: number
   caFingerprint: string | null
-  serviceModeRequested?: boolean | null
-  serviceModeNextStart?: boolean | null
-  serviceFailure?: string | null
+  serviceModeRequested?: boolean
+  serviceModeNextStart?: boolean
+  serviceFailure?: string
 }
 
 export type MitmStoreMatch = 'present' | 'absent' | 'unknown' | 'unsupported'
@@ -914,6 +852,28 @@ export type MitmTrustStatus_Serialize = {
   userStore: MitmStoreMatch
   systemStore: MitmStoreMatch
   assessment: MitmTrustAssessment
+}
+
+export type ModuleApprovalState =
+  | 'unapproved'
+  | 'active'
+  | 'disabled'
+  | 'update_pending'
+
+export type ModuleDiagnostic =
+  | ModuleDiagnostic_Serialize
+  | ModuleDiagnostic_Deserialize
+
+export type ModuleDiagnostic_Deserialize = {
+  manifestPath: string
+  line?: number | null
+  message: string
+}
+
+export type ModuleDiagnostic_Serialize = {
+  manifestPath: string
+  line: number | null
+  message: string
 }
 
 export type ModuleSubscriptionPreview =
@@ -1158,6 +1118,22 @@ export type ProfileDnsSettings_Serialize = {
   confirmation?: string
 }
 
+export type ProfileModulesView =
+  | ProfileModulesView_Serialize
+  | ProfileModulesView_Deserialize
+
+export type ProfileModulesView_Deserialize = {
+  profileUid?: string | null
+  modules: DiscoveredModulePreview_Deserialize[]
+  diagnostics: ModuleDiagnostic_Deserialize[]
+}
+
+export type ProfileModulesView_Serialize = {
+  profileUid: string | null
+  modules: DiscoveredModulePreview_Serialize[]
+  diagnostics: ModuleDiagnostic_Serialize[]
+}
+
 export type ProfilePatch = ProfilePatch_Serialize | ProfilePatch_Deserialize
 
 export type ProfilePatch_Deserialize = {
@@ -1343,6 +1319,126 @@ export type ProxyViewV1_Serialize = {
   providers: ProxyProviderView_Serialize[]
 }
 
+export type RecentRequest = RecentRequest_Serialize | RecentRequest_Deserialize
+
+export type RecentRequest_Deserialize = {
+  id: number
+  method: string
+  host: string
+  path: string
+  requestRule: boolean
+  responseRule: boolean
+  pathRule: boolean
+  bodyRule: boolean
+  localRule?: boolean | null
+  matchedRuleIds?: string[] | null
+  status: number
+  completedAt: string
+  durationMs: number
+  requestHeaders: [string, string][]
+  responseHeaders: [string, string][]
+  responsePreview?: string | null
+}
+
+export type RecentRequest_Serialize = {
+  id: number
+  method: string
+  host: string
+  path: string
+  requestRule: boolean
+  responseRule: boolean
+  pathRule: boolean
+  bodyRule: boolean
+  localRule?: boolean
+  matchedRuleIds?: string[]
+  status: number
+  completedAt: string
+  durationMs: number
+  requestHeaders: [string, string][]
+  responseHeaders: [string, string][]
+  responsePreview?: string
+}
+
+export type ResponseBodyRule =
+  | ResponseBodyRule_Serialize
+  | ResponseBodyRule_Deserialize
+
+export type ResponseBodyRule_Deserialize = {
+  id?: string | null
+  source?: string | null
+  enabled: boolean
+  host: string
+  path: string
+  method?: string | null
+  regex?: string | null
+  search: string
+  value: string
+  match_whole?: boolean | null
+}
+
+export type ResponseBodyRule_Serialize = {
+  id?: string
+  source?: string
+  enabled: boolean
+  host: string
+  path: string
+  method?: string
+  regex?: string
+  search: string
+  value: string
+  match_whole?: boolean
+}
+
+export type ResponseHeaderRule =
+  | ResponseHeaderRule_Serialize
+  | ResponseHeaderRule_Deserialize
+
+export type ResponseHeaderRule_Deserialize = {
+  id?: string | null
+  source?: string | null
+  enabled: boolean
+  host: string
+  path: string
+  method?: string | null
+  regex?: string | null
+  header: string
+  value: string
+  remove?: boolean | null
+}
+
+export type ResponseHeaderRule_Serialize = {
+  id?: string
+  source?: string
+  enabled: boolean
+  host: string
+  path: string
+  method?: string
+  regex?: string
+  header: string
+  value: string
+  remove?: boolean
+}
+
+export type RewritePhaseDiagnostic =
+  | RewritePhaseDiagnostic_Serialize
+  | RewritePhaseDiagnostic_Deserialize
+
+export type RewritePhaseDiagnostic_Deserialize = {
+  phase: string
+  revision: number
+  activeRules: number
+  error?: string | null
+  ruleHits: { [key in string]: number }
+}
+
+export type RewritePhaseDiagnostic_Serialize = {
+  phase: string
+  revision: number
+  activeRules: number
+  error: string | null
+  ruleHits: { [key in string]: number }
+}
+
 export type RunStateView = RunStateView_Serialize | RunStateView_Deserialize
 
 export type RunStateView_Deserialize = {
@@ -1378,6 +1474,36 @@ export type RuntimeLogs = { [key in string]: [string, string][] }
 export type SaveProxyPortsOutcome =
   | { status: 'saved' }
   | { status: 'conflict'; port: number; transport: ListenerTransport }
+
+export type ScriptReview = ScriptReview_Serialize | ScriptReview_Deserialize
+
+export type ScriptReview_Deserialize = {
+  id: string
+  phase: string
+  host: string
+  path?: string | null
+  method?: string | null
+  regex?: string | null
+  sourcePath: string
+  sourceSha256: string
+  requiresBody: boolean
+  maxSize: number
+  timeout: number
+}
+
+export type ScriptReview_Serialize = {
+  id: string
+  phase: string
+  host: string
+  path: string | null
+  method: string | null
+  regex: string | null
+  sourcePath: string
+  sourceSha256: string
+  requiresBody: boolean
+  maxSize: number
+  timeout: number
+}
 
 /**  Why the Service was unavailable when the core fell back to Sidecar. */
 export type ServiceFallbackNotice =
@@ -1493,6 +1619,32 @@ export type UnlockItem_Serialize = {
   status: string
   region: string | null
   check_time: string | null
+}
+
+export type UrlPathRule = UrlPathRule_Serialize | UrlPathRule_Deserialize
+
+export type UrlPathRule_Deserialize = {
+  id?: string | null
+  source?: string | null
+  enabled: boolean
+  host: string
+  path: string
+  method?: string | null
+  regex?: string | null
+  target: string
+  remove_query?: string[] | null
+}
+
+export type UrlPathRule_Serialize = {
+  id?: string
+  source?: string
+  enabled: boolean
+  host: string
+  path: string
+  method?: string
+  regex?: string
+  target: string
+  remove_query?: string[]
 }
 
 export type ValidationErrorKind =
