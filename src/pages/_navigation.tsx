@@ -11,14 +11,13 @@ import { type ComponentType, type ReactNode } from 'react'
 
 import ConnectionsSvg from '@/assets/image/itemicon/connections.svg?react'
 import HomeSvg from '@/assets/image/itemicon/home.svg?react'
-import MitmSvg from '@/assets/image/itemicon/mitm.svg?react'
 import LogsSvg from '@/assets/image/itemicon/logs.svg?react'
+import MitmSvg from '@/assets/image/itemicon/mitm.svg?react'
 import ProfilesSvg from '@/assets/image/itemicon/profiles.svg?react'
 import ProxiesSvg from '@/assets/image/itemicon/proxies.svg?react'
 import RulesSvg from '@/assets/image/itemicon/rules.svg?react'
 import SettingsSvg from '@/assets/image/itemicon/settings.svg?react'
 import UnlockSvg from '@/assets/image/itemicon/unlock.svg?react'
-
 import getSystem from '@/utils/get-system'
 
 import { isNavigationItemAvailable, navigationItems } from './_navigation-meta'

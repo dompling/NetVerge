@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RecentRequest } from '@/services/bindings'
+
 import {
   exportRequestUrl,
   sanitizedCurl,
@@ -129,6 +130,10 @@ describe('sanitized inspector export', () => {
       { ...row, path: '/demo#secret' },
       { ...row, path: '/a/../demo' },
       { ...row, path: '/demo…' },
+      { ...row, path: '/a' + String.fromCharCode(0) + 'b' },
+      { ...row, path: '/a b' },
+      { ...row, path: '/a' + String.fromCharCode(127) + 'b' },
+      { ...row, path: '/a\\b' },
       { ...row, path: '/demo%xx' },
       { ...row, method: 'GET; whoami' },
     ]) {

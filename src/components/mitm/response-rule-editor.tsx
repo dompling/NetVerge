@@ -130,9 +130,9 @@ function RuleListForm({
   }
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
-  const saved = useRef<ResponseHeaderRule[]>(initial)
-  const queue = useRef(Promise.resolve())
-  const latest = useRef(0)
+  const savedRef = useRef<ResponseHeaderRule[]>(initial)
+  const queueRef = useRef(Promise.resolve())
+  const latestRef = useRef(0)
   const { data: hits } = useSWR(
     visible ? 'mitm-' + direction + '-hits' : null,
     editors[direction].hits,
@@ -150,21 +150,21 @@ function RuleListForm({
   const hitStatus =
     hits == null ? null : `${t('settings.mitm.rewrite.hits')} · ${hits}`
   const persist = (next: ResponseHeaderRule[]) => {
-    const version = ++latest.current
+    const version = ++latestRef.current
     setPending(true)
-    queue.current = queue.current.then(async () => {
-      if (version !== latest.current) return
+    queueRef.current = queueRef.current.then(async () => {
+      if (version !== latestRef.current) return
       try {
-        if (JSON.stringify(next) !== JSON.stringify(saved.current)) {
-          await editors[direction].save(saved.current, next)
-          saved.current = next
+        if (JSON.stringify(next) !== JSON.stringify(savedRef.current)) {
+          await editors[direction].save(savedRef.current, next)
+          savedRef.current = next
           changed(next)
         }
-        if (version === latest.current) setError('')
+        if (version === latestRef.current) setError('')
       } catch (err) {
-        if (version === latest.current) setError(errorDetail(err))
+        if (version === latestRef.current) setError(errorDetail(err))
       } finally {
-        if (version === latest.current) setPending(false)
+        if (version === latestRef.current) setPending(false)
       }
     })
   }

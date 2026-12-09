@@ -26,7 +26,7 @@ export function exportRequestUrl(entry: RecentRequest): string | null {
     !METHODS.test(entry.method) ||
     !entry.path.startsWith('/') ||
     entry.path.startsWith('//') ||
-    /[?#\\\x00-\x20\x7f-\uffff]/.test(entry.path) ||
+    /[^\x21-\x7e]|[?#\\]/.test(entry.path) ||
     /%(?![a-f0-9]{2})/i.test(entry.path) ||
     entry.path.length > 256
   )

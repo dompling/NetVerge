@@ -16,12 +16,6 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR, { useSWRConfig } from 'swr'
 
-import { RecentRequests } from '@/components/mitm/recent-requests'
-import { HeaderRuleEditor } from '@/components/mitm/response-rule-editor'
-import {
-  MITM_MODULES_KEY,
-  ModuleListCard,
-} from '@/components/mitm/module-list-card'
 import { BasePage } from '@/components/base'
 import {
   MitmConfigEditor,
@@ -32,6 +26,12 @@ import {
   hasMitmIdentityMismatch,
   type MitmSnapshot,
 } from '@/components/mitm/mitm-view-model'
+import {
+  MITM_MODULES_KEY,
+  ModuleListCard,
+} from '@/components/mitm/module-list-card'
+import { RecentRequests } from '@/components/mitm/recent-requests'
+import { HeaderRuleEditor } from '@/components/mitm/response-rule-editor'
 import {
   exportMitmPublicCa,
   getMitmStatus,
