@@ -73,9 +73,10 @@ impl ScriptAuthorizations {
     ) -> Result<()> {
         self.select(snapshot);
         ensure!(
-            snapshot.root.is_some() && snapshot.uid.is_some() && view.profile_uid == snapshot.uid,
-            "active profile changed; reload modules"
+            snapshot.root.is_some() && snapshot.uid.is_some(),
+            "active profile has no dedicated workspace"
         );
+        ensure!(view.profile_uid == snapshot.uid, "active profile changed; reload modules");
         let module = view
             .modules
             .iter()
@@ -436,9 +437,11 @@ pub(super) mod request_gate {
             true,
         )?;
         ensure!(
-            prepared.pin == candidate.pin
-                && prepared.digest == candidate.digest
-                && prepared.grant_serial == candidate.serial,
+            prepared.grant_serial == candidate.serial,
+            "script consent changed since selection"
+        );
+        ensure!(
+            prepared.pin == candidate.pin && prepared.digest == candidate.digest,
             "script candidate changed since selection"
         );
         Ok(prepared)

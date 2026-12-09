@@ -116,10 +116,18 @@ fn describe(name: &str, value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
+// IDs shared by both revisions appear once, in the same order in every preview.
+fn ordered_keys<'a, T>(left: &'a BTreeMap<String, T>, right: &'a BTreeMap<String, T>) -> BTreeSet<&'a String> {
+    let mut keys = BTreeSet::new();
+    keys.extend(left.keys());
+    keys.extend(right.keys());
+    keys
+}
+
 fn diff(old: &Entries, new: &Entries) -> Vec<SubscriptionChange> {
     let empty = Fields::new();
     let mut result = Vec::new();
-    for key in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
+    for key in ordered_keys(old, new) {
         let before = old.get(key);
         let after = new.get(key);
         let status = match (before, after) {
@@ -131,7 +139,7 @@ fn diff(old: &Entries, new: &Entries) -> Vec<SubscriptionChange> {
         let before = before.unwrap_or(&empty);
         let after = after.unwrap_or(&empty);
         let mut fields = Vec::new();
-        for name in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+        for name in ordered_keys(before, after) {
             let (a, b) = (before.get(name), after.get(name));
             if a != b {
                 fields.push(SubscriptionField {
@@ -204,7 +212,7 @@ fn review(raw: &str, store: &super::ProfileApprovalStore) -> Result<ModuleSubscr
         version: manifest.version.clone(),
         manifest_sha256: sha256_hex(raw.as_bytes()),
         approved_sha256: approved.map(|b| b.approved_sha256.clone()),
-        proposed_hostnames: manifest.mitm.as_ref().map(|m| m.hostnames.clone()).unwrap_or_default(),
+        proposed_hostnames: manifest.mitm.as_ref().map_or_else(Vec::new, |m| m.hostnames.clone()),
         changes: diff(&old, &new),
         unverified_assets,
     })

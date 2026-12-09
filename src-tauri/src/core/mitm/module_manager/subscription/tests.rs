@@ -11,7 +11,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-const BASE: &str = r#"kind: netverge-module
+const BASE: &str = r"kind: netverge-module
 schema: 1
 id: com.example.preview
 name: Preview
@@ -30,7 +30,7 @@ scripts:
     type: http-response
     match: {host: api.example.test, path: /demo}
     script: scripts/old.js
-"#;
+";
 
 fn snapshot(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
@@ -151,4 +151,25 @@ fn preview_reads_only_the_selected_approval_and_never_materializes_references() 
     })();
     let _ = fs::remove_dir_all(root);
     result
+}
+
+#[test]
+fn preview_diff_sorts_overlapping_entries_and_fields_without_repeating_them() {
+    use super::{Entries, Fields, diff};
+    use serde_json::Value;
+
+    let before = Entries::from([
+        ("b".into(), Fields::from([("q".into(), Value::from(1))])),
+        ("c".into(), Fields::new()),
+    ]);
+    let after = Entries::from([
+        ("a".into(), Fields::new()),
+        (
+            "b".into(),
+            Fields::from([("p".into(), Value::from(0)), ("q".into(), Value::from(2))]),
+        ),
+    ]);
+    let changes = diff(&before, &after);
+    assert!(changes.iter().map(|change| change.entry.as_str()).eq(["a", "b", "c"]));
+    assert!(changes[1].fields.iter().map(|field| field.name.as_str()).eq(["p", "q"]));
 }

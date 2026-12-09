@@ -1,7 +1,22 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/polyfills/*.js!", "scripts/check-contract-changes.mjs!"],
-  "project": ["src/**/*.{js,jsx,ts,tsx,sass,scss}!", "scripts/**/*.{js,mjs}!"],
+  "workspaces": {
+    ".": {
+      "entry": ["src/polyfills/*.js!", "scripts/check-contract-changes.mjs!"],
+      "project": ["src/**/*.{js,jsx,ts,tsx,sass,scss}!", "scripts/**/*.{js,mjs}!"]
+    },
+    "engines/whistle": {
+      "entry": [
+        "engine.cjs!",
+        "mitm-worker.cjs!",
+        "route-worker.cjs!",
+        "mitm-lab.cjs",
+        "windows-tun-lab.cjs",
+        "*.test.cjs"
+      ],
+      "project": ["*.cjs"]
+    }
+  },
   "include": [
     "files",
     "dependencies",

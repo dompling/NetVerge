@@ -209,7 +209,7 @@ pub(super) fn validate_regex(pattern: Option<&str>) -> Result<()> {
     let mut parser = RegexParser { bytes, pos: 0 };
     let (_, cost) = parser.parse_alt(0, false)?;
     ensure!(
-        parser.pos == bytes.len() && cost + 1 <= MAX_REGEX_STATES,
+        parser.pos == bytes.len() && cost < MAX_REGEX_STATES,
         "Invalid or overly complex URL regex"
     );
     Ok(())
