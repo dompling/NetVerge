@@ -450,7 +450,7 @@ switch ($Action) {
         }
 
         # The hosted runner exposes the common dialog's native Edit and Buttons as UIA Panes.
-        # Use their HWNDs within this process- and title-matched dialog, never desktop-wide input.
+        # Restrict control lookup to this dialog and verify native focus before typing.
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -463,8 +463,15 @@ public static class HarSaveDialog {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
-    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern IntPtr SetText(IntPtr hwnd, uint msg, IntPtr count, string value);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo {
+        public int size, flags;
+        public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+        public int left, top, right, bottom;
+    }
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern IntPtr GetText(IntPtr hwnd, uint msg, IntPtr count, StringBuilder value);
     [DllImport("user32.dll", ExactSpelling = true)] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
@@ -484,22 +491,47 @@ public static class HarSaveDialog {
         return result;
     }
 
-    public static void Choose(IntPtr dialog, string path, int buttonId) {
-        if (dialog == IntPtr.Zero) throw new InvalidOperationException("HAR dialog has no native handle");
+    public static IntPtr FocusFileName(IntPtr dialog) {
+        if (dialog == IntPtr.Zero || GetForegroundWindow() != dialog)
+            throw new InvalidOperationException("HAR dialog is not the foreground window");
         var field = Control(dialog, 1001, "Edit");
-        if (SetText(field, 0x000C /* WM_SETTEXT */, IntPtr.Zero, path) == IntPtr.Zero)
-            throw new InvalidOperationException("HAR dialog rejected the file name");
+        SendMessageW(dialog, 0x0028 /* WM_NEXTDLGCTL */, field, (IntPtr)1);
+        var gui = new GuiThreadInfo();
+        gui.size = Marshal.SizeOf(typeof(GuiThreadInfo));
+        if (!GetGUIThreadInfo(0, ref gui) || gui.focus != field || gui.active != dialog)
+            throw new InvalidOperationException("HAR file name does not have keyboard focus");
+        SendMessageW(field, 0x00B1 /* EM_SETSEL */, IntPtr.Zero, (IntPtr)(-1));
+        return field;
+    }
+
+    public static bool PathMatches(IntPtr field, string path) {
         var actual = new StringBuilder(path.Length + 2);
         GetText(field, 0x000D /* WM_GETTEXT */, (IntPtr)actual.Capacity, actual);
-        if (actual.ToString() != path) throw new InvalidOperationException("HAR dialog file name did not match the requested path");
+        return actual.ToString() == path;
+    }
+
+    public static void Click(IntPtr dialog, int buttonId) {
+        if (GetForegroundWindow() != dialog) throw new InvalidOperationException("HAR dialog lost foreground");
         var button = Control(dialog, buttonId, "Button");
+        SendMessageW(dialog, 0x0028 /* WM_NEXTDLGCTL */, button, (IntPtr)1);
         if (!PostMessageW(button, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero))
             throw new InvalidOperationException("HAR dialog did not accept the button click");
     }
 }
 '@
+        $hwnd = [IntPtr]$dialog.Current.NativeWindowHandle
+        $keys = New-Object -ComObject WScript.Shell
+        if ([HarSaveDialog]::GetForegroundWindow() -ne $hwnd -and !$keys.AppActivate($process.Id)) { break }
+        $field = [HarSaveDialog]::FocusFileName($hwnd)
+        # A direct WM_SETTEXT read-back can match while the shell still saves its default name.
+        $keys.SendKeys(($HarPath -replace '[+^%~(){}\[\]]', '{$0}'))
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while (![HarSaveDialog]::PathMatches($field, $HarPath)) {
+            if ($wait.ElapsedMilliseconds -ge 3000) { throw 'HAR dialog did not receive the requested file name' }
+            Start-Sleep -Milliseconds 40
+        }
         $buttonId = if ($Action -eq 'ConfirmHarSave') { 1 } else { 2 }
-        [HarSaveDialog]::Choose([IntPtr]$dialog.Current.NativeWindowHandle, $HarPath, $buttonId)
+        [HarSaveDialog]::Click($hwnd, $buttonId)
         'OK'
     }
     { $_ -in 'HarSaveCancelled', 'HarSaveComplete' } {
