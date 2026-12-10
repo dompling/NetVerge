@@ -16,6 +16,7 @@ use crate::config::workspace::{
     WorkspaceSnapshot, active_workspace_snapshot, ensure_not_symlink_or_reparse, validate_profile_uid,
 };
 
+mod publication;
 mod script_authorization;
 pub(in crate::core::mitm) mod script_bridge;
 pub(crate) mod subscription;
@@ -107,7 +108,7 @@ struct ApprovedModuleEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     approved_scripts: Vec<PinnedScript>,
     // Retained on every approval so the previous revision can be restored
-    // without network access or the module files that produced it. Replaced,
+    // without re-reading its original bytes. The module must still be discoverable. Replaced,
     // never stacked; nil for the first approval of a module.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     revert: Option<Box<ApprovedRevision>>,
@@ -277,16 +278,17 @@ pub(crate) fn write_compiled_snapshot_in_dirs(
     profile_uid: Option<&str>,
     workspace_root: Option<&Path>,
 ) -> Result<()> {
-    let compiled_path = mitm_dir.join(COMPILED_MODULE_FILE);
-    let (Some(uid), Some(ws_root)) = (profile_uid, workspace_root) else {
-        match std::fs::remove_file(&compiled_path) {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err.into()),
-        }
+    let bytes = if let (Some(uid), Some(root)) = (profile_uid, workspace_root) {
+        let store = read_approval_store(mitm_dir, uid)?;
+        let (live, _) = scan_live_modules(root)?;
+        compile_snapshot(uid, &store, &live)?
+    } else {
+        None
     };
-    let store = read_approval_store(mitm_dir, uid)?;
-    let (live, _) = scan_live_modules(ws_root)?;
+    publication::replace_optional(&mitm_dir.join(COMPILED_MODULE_FILE), bytes.as_deref())
+}
+
+fn compile_snapshot(uid: &str, store: &ProfileApprovalStore, live: &[VerifiedLiveModule]) -> Result<Option<Vec<u8>>> {
     let present_ids: BTreeSet<&str> = live.iter().map(|m| m.id.as_str()).collect();
     let mut ordered_ids: Vec<&str> = store
         .order
@@ -294,7 +296,7 @@ pub(crate) fn write_compiled_snapshot_in_dirs(
         .map(String::as_str)
         .filter(|id| present_ids.contains(id))
         .collect();
-    for m in &live {
+    for m in live {
         if !ordered_ids.contains(&m.id.as_str()) {
             ordered_ids.push(m.id.as_str());
         }
@@ -341,13 +343,11 @@ pub(crate) fn write_compiled_snapshot_in_dirs(
         && bundle.body.is_empty()
         && bundle.local.is_empty()
     {
-        match std::fs::remove_file(&compiled_path) {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err.into()),
-        }
+        return Ok(None);
     }
-    write_atomic_private(&compiled_path, &serde_json::to_vec(&bundle)?)
+    let bytes = serde_json::to_vec(&bundle)?;
+    publication::check_snapshot_size(bytes.len())?;
+    Ok(Some(bytes))
 }
 
 pub(crate) fn preview_modules_in_dirs(
@@ -365,8 +365,26 @@ pub(crate) fn preview_modules_in_dirs(
     };
     let store = read_approval_store(mitm_dir, uid)?;
     let (live, diagnostics) = scan_live_modules(ws_root)?;
+    Ok(preview_from_discovery(
+        mitm_dir,
+        uid,
+        &store,
+        &live,
+        diagnostics,
+        active_mitm_hosts,
+    ))
+}
+
+fn preview_from_discovery(
+    mitm_dir: &Path,
+    uid: &str,
+    store: &ProfileApprovalStore,
+    live: &[VerifiedLiveModule],
+    diagnostics: Vec<ModuleDiagnostic>,
+    active_mitm_hosts: &[String],
+) -> ProfileModulesView {
     let active_set: BTreeSet<&str> = active_mitm_hosts.iter().map(String::as_str).collect();
-    let ordered = order_module_ids(&live, &store.order);
+    let ordered = order_module_ids(live, &store.order);
     let mut previews = Vec::with_capacity(ordered.len());
     for item in ordered {
         let approved = store.modules.get(&item.id);
@@ -438,11 +456,11 @@ pub(crate) fn preview_modules_in_dirs(
                 .collect(),
         });
     }
-    Ok(ProfileModulesView {
+    ProfileModulesView {
         profile_uid: Some(uid.to_owned()),
         modules: previews,
         diagnostics,
-    })
+    }
 }
 
 pub(crate) fn set_module_approval_in_dirs(
@@ -455,8 +473,8 @@ pub(crate) fn set_module_approval_in_dirs(
     active_mitm_hosts: &[String],
 ) -> Result<ProfileModulesView> {
     ensure!(valid_module_id(module_id), "invalid module ID");
-    let (live, _) = scan_live_modules(workspace_root)?;
-    let Some(found) = live.into_iter().find(|m| m.id == module_id) else {
+    let (live, diagnostics) = scan_live_modules(workspace_root)?;
+    let Some(found) = live.iter().find(|m| m.id == module_id) else {
         bail!("module \"{module_id}\" is not present or failed validation");
     };
     ensure!(
@@ -487,9 +505,9 @@ pub(crate) fn set_module_approval_in_dirs(
             module_id.to_owned(),
             ApprovedModuleEntry {
                 enabled: true,
-                approved_sha256: found.content_sha256,
-                approved_rewrites: found.compiled,
-                approved_scripts: found.scripts,
+                approved_sha256: found.content_sha256.clone(),
+                approved_rewrites: found.compiled.clone(),
+                approved_scripts: found.scripts.clone(),
                 revert,
             },
         );
@@ -501,27 +519,54 @@ pub(crate) fn set_module_approval_in_dirs(
             .context("module has no approved revision")?;
         entry.enabled = false;
     }
-    let store_bytes = serde_json::to_vec(&store)?;
+    commit_module_state(
+        mitm_dir,
+        profile_uid,
+        &store,
+        &live,
+        diagnostics,
+        active_mitm_hosts,
+        enabled.then_some(&found.blobs),
+    )
+}
+
+fn commit_module_state(
+    mitm_dir: &Path,
+    uid: &str,
+    store: &ProfileApprovalStore,
+    live: &[VerifiedLiveModule],
+    diagnostics: Vec<ModuleDiagnostic>,
+    active_mitm_hosts: &[String],
+    blobs: Option<&BTreeMap<String, Vec<u8>>>,
+) -> Result<ProfileModulesView> {
+    let store_bytes = serde_json::to_vec(store)?;
     ensure!(
         store_bytes.len() as u64 <= super::settings::MAX_YAML,
         "module approval store exceeds size limit"
     );
-    if enabled {
-        stage_approved_blobs(mitm_dir, &found.blobs)?;
+    let snapshot = compile_snapshot(uid, store, live)?;
+    if let Some(blobs) = blobs {
+        stage_approved_blobs(mitm_dir, blobs)?;
     }
-    let store_path = approval_file(mitm_dir, profile_uid)?;
-    write_atomic_private(&store_path, &store_bytes)?;
-    write_compiled_snapshot_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root))?;
+    let store_path = approval_file(mitm_dir, uid)?;
+    publication::commit_approval(&store_path, &store_bytes, || {
+        publication::replace_optional(&mitm_dir.join(COMPILED_MODULE_FILE), snapshot.as_deref())
+    })?;
     prune_unreferenced_blobs(mitm_dir);
-    preview_modules_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root), active_mitm_hosts)
+    Ok(preview_from_discovery(
+        mitm_dir,
+        uid,
+        store,
+        live,
+        diagnostics,
+        active_mitm_hosts,
+    ))
 }
 
 /// Restores the retained revision recorded by the last approval of `module_id`.
 ///
-/// Reads nothing but the approval store, so a rollback still works offline and
-/// after the module files that produced the revision are gone. The restored
-/// revision is swapped into the current slot and the revision that was just
-/// replaced becomes the new revert target, which makes this its own undo.
+/// A discoverable module can revert offline without its original revision bytes.
+/// A removed or invalid module is never recovered by bypassing discovery.
 pub(crate) fn revert_module_approval_in_dirs(
     mitm_dir: &Path,
     profile_uid: &str,
@@ -531,6 +576,11 @@ pub(crate) fn revert_module_approval_in_dirs(
     active_mitm_hosts: &[String],
 ) -> Result<ProfileModulesView> {
     ensure!(valid_module_id(module_id), "invalid module ID");
+    let (live, diagnostics) = scan_live_modules(workspace_root)?;
+    ensure!(
+        live.iter().any(|module| module.id == module_id),
+        "module is not present or failed validation"
+    );
     let mut store = read_approval_store(mitm_dir, profile_uid)?;
     let entry = store
         .modules
@@ -560,16 +610,15 @@ pub(crate) fn revert_module_approval_in_dirs(
     };
     // Enabled state is not part of a revision: a disabled module stays disabled.
     entry.revert = Some(Box::new(current));
-    let store_bytes = serde_json::to_vec(&store)?;
-    ensure!(
-        store_bytes.len() as u64 <= super::settings::MAX_YAML,
-        "module approval store exceeds size limit"
-    );
-    let store_path = approval_file(mitm_dir, profile_uid)?;
-    write_atomic_private(&store_path, &store_bytes)?;
-    write_compiled_snapshot_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root))?;
-    prune_unreferenced_blobs(mitm_dir);
-    preview_modules_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root), active_mitm_hosts)
+    commit_module_state(
+        mitm_dir,
+        profile_uid,
+        &store,
+        &live,
+        diagnostics,
+        active_mitm_hosts,
+        None,
+    )
 }
 
 fn mitm_data_dir() -> Result<PathBuf> {
@@ -580,19 +629,27 @@ fn mitm_data_dir() -> Result<PathBuf> {
     Ok(crate::utils::dirs::app_home_dir()?.join("netverge-mitm-dev"))
 }
 
-pub(crate) fn sync_for_workspace_snapshot(snapshot: &WorkspaceSnapshot) {
-    if !cfg!(all(windows, feature = "netverge-windows-test")) || !super::route_runtime::requested() {
-        return;
+/// Acquire before ACTIVE_WORKSPACE: approval commands already take these locks in this order.
+pub(crate) struct WorkspaceModuleTransition(Option<parking_lot::MutexGuard<'static, ScriptAuthorizations>>);
+
+impl WorkspaceModuleTransition {
+    pub(crate) fn lock() -> Self {
+        Self(
+            (cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested())
+                .then(|| SCRIPT_AUTHORIZATIONS.lock()),
+        )
     }
-    {
-        let mut grants = SCRIPT_AUTHORIZATIONS.lock();
-        if active_workspace_snapshot() == *snapshot {
+
+    pub(crate) fn enabled(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn publish(&mut self, snapshot: &WorkspaceSnapshot) -> Result<()> {
+        if let Some(grants) = &mut self.0 {
+            write_compiled_snapshot_in_dirs(&mitm_data_dir()?, snapshot.uid.as_deref(), snapshot.root.as_deref())?;
             grants.select(snapshot);
         }
-    }
-    if let Ok(home) = crate::utils::dirs::app_home_dir() {
-        let mitm_dir = home.join("netverge-mitm-dev");
-        let _ = write_compiled_snapshot_in_dirs(&mitm_dir, snapshot.uid.as_deref(), snapshot.root.as_deref());
+        Ok(())
     }
 }
 

@@ -390,6 +390,7 @@ export type DiscoveredModulePreview_Deserialize = {
   manifestPath: string
   contentSha256: string
   approvedSha256?: string | null
+  /**  Whether a previous approval was retained and can be restored. */
   revertAvailable: boolean
   enabled: boolean
   state: ModuleApprovalState
@@ -411,6 +412,7 @@ export type DiscoveredModulePreview_Serialize = {
   manifestPath: string
   contentSha256: string
   approvedSha256: string | null
+  /**  Whether a previous approval was retained and can be restored. */
   revertAvailable: boolean
   enabled: boolean
   state: ModuleApprovalState

@@ -199,6 +199,9 @@ fn read_saved(data: &Path, bootstrap: &str) -> Result<Option<SavedRoute>> {
 }
 
 fn private_data(data: &Path) -> Result<()> {
+    #[cfg(all(windows, feature = "netverge-windows-test"))]
+    crate::core::owner_identity::ensure_private_ca_directory(data)?;
+    #[cfg(not(all(windows, feature = "netverge-windows-test")))]
     std::fs::create_dir_all(data)?;
     ensure!(
         std::fs::symlink_metadata(data)?.is_dir(),
@@ -836,6 +839,10 @@ impl RouteSession {
 
     fn start(&mut self) -> Result<()> {
         use std::sync::atomic::Ordering;
+        // Reject unsafe legacy custody before initialization, then verify again
+        // after the worker has created its files and before accepting readiness.
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
+        crate::core::owner_identity::verify_private_ca_storage(&self.launch.data, false)?;
         if let Some(alive) = self.script_bridge_alive.take() {
             alive.store(false, Ordering::Release);
         }
@@ -868,6 +875,11 @@ impl RouteSession {
             &payload,
             bridge,
         )?;
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
+        if let Err(error) = crate::core::owner_identity::verify_private_ca_storage(&self.launch.data, true) {
+            super::stop(&mut child);
+            return Err(error.context("refusing worker with unverified Windows CA storage"));
+        }
         if self
             .ca
             .as_ref()

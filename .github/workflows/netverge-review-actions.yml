@@ -1,0 +1,99 @@
+name: NetVerge review validation
+
+on:
+  push:
+    branches: [fix/netverge-review-actions]
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Frontend format, lint and types
+        run: |
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+      - name: Targeted offline frontend tests
+        run: pnpm test src/services/mutate.test.ts src/components/layout/service-migration-dialog.test.ts src/store/store-reads.test.ts
+
+  linux-contract-and-state:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxslt1.1 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Provision inert build placeholders
+        run: |
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-unknown-linux-gnu"
+          done
+      - name: Check Rust format and generated IPC contract
+        run: |
+          cargo fmt --all --check
+          pnpm gen:contract --check
+      - name: Test state publication and recovery without an app or service
+        if: success() || failure()
+        run: |
+          cargo test --locked -p clash-verge --lib --features clippy config::workspace::publication_tests
+          cargo test --locked -p clash-verge --lib --features clippy core::mitm::module_manager::publication::tests
+
+  windows-storage:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Provision inert build placeholders
+        shell: bash
+        run: |
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+      - name: Verify Windows storage permissions using temporary inert files
+        run: cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test private_storage_accepts_inheritance_and_rejects_foreign_access_without_repairing

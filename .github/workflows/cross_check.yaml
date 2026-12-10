@@ -139,7 +139,7 @@ jobs:
           mkdir -p dist
           test -f dist/index.html || printf '<!doctype html><title>contract</title>\n' > dist/index.html
           pnpm gen:contract
-          git diff -- src/services/bindings.ts
+          git diff --exit-code -- src/services/bindings.ts
 
       - name: Provision frontend placeholder for contract generator
         if: runner.os == 'macOS'
@@ -155,7 +155,7 @@ jobs:
           CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: |
           pnpm gen:contract
-          git diff -- src/services/bindings.ts
+          git diff --exit-code -- src/services/bindings.ts
           pnpm typecheck
           pnpm i18n:types
           git diff --exit-code -- src/types/generated/i18n-keys.ts src/types/generated/i18n-resources.ts

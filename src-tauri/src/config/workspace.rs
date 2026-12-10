@@ -1,4 +1,5 @@
 use super::IProfiles;
+use crate::core::mitm::module_manager::WorkspaceModuleTransition;
 use anyhow::{Context as _, Result, ensure};
 use parking_lot::Mutex;
 use std::{
@@ -278,11 +279,48 @@ pub(crate) fn begin_workspace_switch() -> u64 {
     SWITCH_GENERATION.fetch_add(1, Ordering::AcqRel) + 1
 }
 
+/// Stop using the previous profile's modules before the core switches to a new profile.
+pub(crate) fn suspend_workspace_modules() -> Result<bool> {
+    let mut modules = WorkspaceModuleTransition::lock();
+    if !modules.enabled() {
+        return Ok(false);
+    }
+    let mut active = ACTIVE_WORKSPACE.lock();
+    let empty = WorkspaceSnapshot {
+        generation: SWITCH_GENERATION.load(Ordering::Acquire),
+        uid: None,
+        root: None,
+    };
+    modules.publish(&empty)?;
+    *active = empty;
+    Ok(true)
+}
+
+fn publish_selection(
+    active: &mut WorkspaceSnapshot,
+    next: WorkspaceSnapshot,
+    mut publish: impl FnMut(&WorkspaceSnapshot) -> Result<()>,
+) -> Result<WorkspaceSnapshot> {
+    if *active != next || active.generation == 0 {
+        let empty = WorkspaceSnapshot {
+            generation: next.generation,
+            uid: None,
+            root: None,
+        };
+        publish(&empty)?;
+        *active = empty;
+    }
+    publish(&next)?;
+    *active = next.clone();
+    Ok(next)
+}
+
 pub(crate) fn sync_active_workspace(
     expected_generation: Option<u64>,
     profiles: &IProfiles,
     profiles_dir: &Path,
 ) -> Result<WorkspaceSnapshot> {
+    let mut modules = WorkspaceModuleTransition::lock();
     let mut guard = ACTIVE_WORKSPACE.lock();
     let current_gen = SWITCH_GENERATION.load(Ordering::Acquire);
     if let Some(expected) = expected_generation {
@@ -307,15 +345,15 @@ pub(crate) fn sync_active_workspace(
         uid,
         root,
     };
-    *guard = next.clone();
-    drop(guard);
-    crate::core::mitm::module_manager::sync_for_workspace_snapshot(&next);
-    Ok(next)
+    publish_selection(&mut guard, next, |snapshot| modules.publish(snapshot))
 }
 
 pub(crate) fn active_workspace_snapshot() -> WorkspaceSnapshot {
     ACTIVE_WORKSPACE.lock().clone()
 }
+
+#[cfg(test)]
+mod publication_tests;
 
 #[cfg(test)]
 mod tests {
