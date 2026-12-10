@@ -31,7 +31,10 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         assert_eq!(preview.modules[0].id, "com.example.debug");
         assert_eq!(preview.modules[0].rewrite_count, 2);
         assert_eq!(preview.modules[0].state, ModuleApprovalState::Unapproved);
-        assert!(!preview.modules[0].revert_available, "a first approval has nothing to restore");
+        assert!(
+            !preview.modules[0].revert_available,
+            "a first approval has nothing to restore"
+        );
         assert_eq!(preview.modules[0].missing_mitm_hostnames, vec!["extra.example.test"]);
         assert!(!mitm_dir.join(COMPILED_MODULE_FILE).exists());
 
@@ -41,7 +44,10 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         let sha = preview.modules[0].content_sha256.clone();
         let active = set_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha, true, &[])?;
         assert_eq!(active.modules[0].state, ModuleApprovalState::Active);
-        assert!(!active.modules[0].revert_available, "a first approval has nothing to restore");
+        assert!(
+            !active.modules[0].revert_available,
+            "a first approval has nothing to restore"
+        );
         let blob_v1 = sha256_hex(br#"{"version":1}"#);
         let approvals = mitm_dir.join("module-approvals");
         let saved = root.join("held-approvals");
@@ -58,7 +64,10 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         std::fs::write(ws_a.join("assets/mock.json"), br#"{"version":2}"#)?;
         let edited = preview_modules_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws_a), &[])?;
         assert_eq!(edited.modules[0].state, ModuleApprovalState::UpdatePending);
-        assert!(!edited.modules[0].revert_available, "an edit is not a retained revision");
+        assert!(
+            !edited.modules[0].revert_available,
+            "an edit is not a retained revision"
+        );
         write_compiled_snapshot_in_dirs(&mitm_dir, Some("prof-b"), Some(&ws_b))?;
         assert!(!mitm_dir.join(COMPILED_MODULE_FILE).exists());
         write_compiled_snapshot_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws_a))?;
@@ -95,8 +104,7 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
                 .to_string(),
             "module approval changed since it was shown; refresh before reverting"
         );
-        let reverted =
-            revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha_v2, &[])?;
+        let reverted = revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha_v2, &[])?;
         assert_eq!(reverted.modules[0].approved_sha256.as_deref(), Some(sha.as_str()));
         assert!(reverted.modules[0].revert_available, "a revert keeps its own undo");
         assert_eq!(
@@ -110,8 +118,7 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
 
         // A second revert swaps back, so rollback is its own undo and neither
         // revision's bytes are lost on the way.
-        let redone =
-            revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha, &[])?;
+        let redone = revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha, &[])?;
         assert_eq!(redone.modules[0].approved_sha256.as_deref(), Some(sha_v2.as_str()));
         assert!(redone.modules[0].revert_available);
         for blob in [&blob_v1, &blob_v2] {
