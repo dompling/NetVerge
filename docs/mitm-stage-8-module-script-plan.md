@@ -40,9 +40,8 @@ and matched rule IDs on recent requests while preserving legacy v1/v2 JSON rollb
 ## Native module format: NetVerge YAML (module.yaml)
 
 Decision: NetVerge owns its module syntax. Script API compatibility is independent
-of module syntax. Surge .sgmodule is a future import/conversion format, never the
-native runtime configuration format. No runtime INI interpreter or mandatory
-Surge module compatibility. Preserve original imported source when available.
+of module syntax. Surge .sgmodule is not an accepted module format: NetVerge does not
+import, convert or format-match it. No runtime INI interpreter and no Surge module compatibility.
 
 Use a single UTF-8 YAML document named module.yaml, with kind: netverge-module,
 explicit integer schema version, unique stable
@@ -176,11 +175,10 @@ preview-only until explicitly approved. Validate complete manifests and assets,
 review diff, commit atomically, retain last-known approved version and support rollback.
 Asset hashes identify the exact reviewed bytes. No automatic execution after import.
 
-Future compatibility adapters may parse a supported subset of .sgmodule, Loon or
-Quantumult X into native YAML/typed rules, with an explicit list of unsupported entries
-and a user-reviewed conversion. Never treat imported INI directives as trusted
-configuration or permission grants. Initial stage prioritizes the native manifest,
-not compatibility adapters.
+Out of scope: foreign-format import, conversion and source-format matching for
+.sgmodule, Loon or Quantumult X. NetVerge does not read, convert or match foreign
+config formats, and treats no INI directive as configuration or a permission grant.
+Native modules are the only accepted manifest format in this stage.
 
 ## Script syntax and execution contract
 
@@ -456,8 +454,10 @@ approved rules on unapproved edits, and compiling active module rewrites to
   Use one atomic formatted fixture writer for all module revisions and
   assert both line and total size limits before writing; do not relax the
   production parser or skip any script acceptance assertions.
-- 8.8: module subscriptions, reviewed updates and rollback; foreign-format import
-  adapters only after native semantics are stable.
+- 8.8: native module subscriptions, reviewed updates and rollback only.
+  Foreign-format import and conversion, including Surge .sgmodule format
+  matching and INI compatibility, is out of scope for 8.8. Re-open it only as
+  a separate decision after native module semantics are stable.
   - 8.8a (Windows development build): Profile Modules → Preview subscription fetches
     one explicitly entered public HTTPS native manifest (direct connection, no
     redirects, 15 s total, 64 KiB). It compares rule and script definitions with the
@@ -466,8 +466,8 @@ approved rules on unapproved edits, and compiling active module rewrites to
     assets too. Map Local files and script sources are listed but not fetched or
     executed. Preview, refresh, failure and dismissal do not install files or change
     approvals, active rules, proposed hostnames or script consent.
-  - Applying a reviewed remote revision, retaining it for rollback, and foreign-format
-    imports are not part of the read-only preview.
+  - Applying a reviewed remote revision and retaining it for rollback are not part of
+    the read-only preview. Foreign-format import is excluded from 8.8 entirely.
 - 8.9: Windows real TUN/TLS, route identity, existing service/Sidecar lifecycle,
   packaging/rollback, stress and safety tests. macOS follows as Stage 9.
 
