@@ -1,0 +1,103 @@
+name: NetVerge Windows updater signing preflight
+
+on:
+  push:
+    branches: [fix/windows-updater-signing-smoke]
+    paths:
+      - .github/workflows/netverge-windows-updater-signing-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-signing:
+    name: Windows x64 / disposable signing keys
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 17150e01e65c1bbe328eef7c792dca8219389ccb
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Fetch and verify the pinned Windows Minisign binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'minisign-2.0.1-win64.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'minisign-pinned'
+          $url = 'https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip'
+          $expected = 'c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) {
+              throw 'Pinned Minisign archive hash mismatch.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $bin = Join-Path $destination 'minisign-win64/x86_64'
+          if (!(Test-Path -LiteralPath (Join-Path $bin 'minisign.exe') -PathType Leaf)) {
+              throw 'Pinned Minisign x64 executable missing.'
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install the repository-pinned Tauri CLI
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 17150e01e65c1bbe328eef7c792dca8219389ccb
+          test "$(jq -er '.devDependencies["@tauri-apps/cli"]' package.json)" = '2.12.6'
+          root="$(cygpath -u "$RUNNER_TEMP")/preflight-cli"
+          npm install --prefix "$root" --ignore-scripts --no-audit --no-fund --save-exact @tauri-apps/cli@2.12.6
+          "$root/node_modules/.bin/tauri" --version
+      - name: Verify correct and invalid configurations with disposable keys
+        shell: bash
+        run: |
+          set +x
+          unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          root="$(cygpath -u "$RUNNER_TEMP")"
+          cli="$root/preflight-cli/node_modules/.bin/tauri"
+          guard=./scripts-workflow/check-updater-signing.sh
+          export TMPDIR="$root"
+          fixture="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          command -v jq minisign base64 timeout
+          timeout --version >/dev/null
+          pass='runner-only-fixture-passphrase'
+          "$cli" signer generate --ci --password "$pass" --write-keys "$fixture/one" > /dev/null 2>&1
+          "$cli" signer generate --ci --password "$pass" --write-keys "$fixture/two" > /dev/null 2>&1
+          test -s "$fixture/one"
+          test -s "$fixture/two"
+          key="$(cat "$fixture/one")"
+          public="$(cat "$fixture/one.pub")"
+          other="$(cat "$fixture/two.pub")"
+          test "$public" != "$other"
+          jq -n --arg key "$public" '{plugins:{updater:{pubkey:$key}}}' > "$fixture/good.json"
+          jq -n --arg key "$other" '{plugins:{updater:{pubkey:$key}}}' > "$fixture/mismatch.json"
+          printf '%s\n' '{"plugins":{"updater":{}}}' > "$fixture/missing-public.json"
+          printf '%s\n' '{"plugins":{"updater":{"pubkey":"!!bad!!"}}}' > "$fixture/malformed-public.json"
+
+          run_guard() {
+            TAURI_SIGNING_PRIVATE_KEY="$1" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$2" bash "$guard" "$cli" "$fixture/$3.json"
+          }
+          expect_rejection() {
+            label="$1"; expected="$2"; shift 2
+            if run_guard "$@" > "$fixture/out" 2>&1; then
+              printf 'Unexpected acceptance: %s\n' "$label" >&2
+              exit 1
+            fi
+            if ! grep -Fq -- "$expected" "$fixture/out"; then
+              printf 'Wrong rejection diagnostic for %s:\n' "$label" >&2
+              cat "$fixture/out" >&2
+              exit 1
+            fi
+            printf 'PASS: %s\n' "$label"
+          }
+
+          run_guard "$key" "$pass" good > "$fixture/out" 2>&1 || { cat "$fixture/out" >&2; exit 1; }
+          grep -Fxq 'Updater signing preflight passed.' "$fixture/out"
+          echo 'PASS: valid key and matching public key'
+          expect_rejection 'missing private key' 'is missing or empty' '' "$pass" good
+          expect_rejection 'wrong passphrase' 'Tauri could not sign' "$key" 'incorrect-fixture-passphrase' good
+          expect_rejection 'malformed private key' 'Tauri could not sign' 'invalid-fixture-key' "$pass" good
+          expect_rejection 'mismatched public key' 'signature does not verify against' "$key" "$pass" mismatch
+          expect_rejection 'missing public key' 'public key in the Tauri configuration is missing or invalid' "$key" "$pass" missing-public
+          expect_rejection 'malformed public key' 'public key in the Tauri configuration is missing or invalid' "$key" "$pass" malformed-public
