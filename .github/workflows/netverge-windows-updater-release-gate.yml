@@ -1,0 +1,30 @@
+name: NetVerge Windows updater release gate contract
+
+on:
+  push:
+    branches: [test/windows-updater-release-gate]
+    paths:
+      - .github/workflows/netverge-windows-updater-release-gate.yml
+      - scripts-workflow/tests/check-updater-release-gate.rb
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    name: Windows x64 / read-only release gate contract
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Validate candidate, reject controls and model status propagation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ruby --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ruby scripts-workflow/tests/check-updater-release-gate.rb
+          exit $LASTEXITCODE
