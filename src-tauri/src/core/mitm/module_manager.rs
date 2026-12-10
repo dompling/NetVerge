@@ -197,28 +197,28 @@ fn prune_unreferenced_blobs(mitm_dir: &Path) {
     if !blobs_dir.is_dir() {
         return;
     }
-    let approvals_dir = mitm_dir.join("module-approvals");
+    let Ok(entries) = std::fs::read_dir(mitm_dir.join("module-approvals")) else {
+        return;
+    };
     let mut keep = BTreeSet::new();
-    if let Ok(entries) = std::fs::read_dir(&approvals_dir) {
-        for entry in entries {
-            let Ok(entry) = entry else { return };
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
+    for entry in entries {
+        let Ok(entry) = entry else { return };
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = super::settings::read_bounded(&path) else {
+            return;
+        };
+        let Ok(store) = serde_json::from_slice::<ProfileApprovalStore>(&raw) else {
+            return;
+        };
+        for rec in store.modules.values() {
+            for local in &rec.approved_rewrites.local {
+                keep.insert(local.body_sha256.clone());
             }
-            let Ok(raw) = super::settings::read_bounded(&path) else {
-                return;
-            };
-            let Ok(store) = serde_json::from_slice::<ProfileApprovalStore>(&raw) else {
-                return;
-            };
-            for rec in store.modules.values() {
-                for local in &rec.approved_rewrites.local {
-                    keep.insert(local.body_sha256.clone());
-                }
-                for script in &rec.approved_scripts {
-                    keep.insert(script.source_sha256.clone());
-                }
+            for script in &rec.approved_scripts {
+                keep.insert(script.source_sha256.clone());
             }
         }
     }
