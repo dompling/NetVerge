@@ -1,0 +1,56 @@
+name: NetVerge Windows staged updater promotion
+
+on:
+  push:
+    branches: [test/windows-staged-updater-promotion]
+    paths:
+      - .github/workflows/netverge-windows-staged-updater-promotion.yml
+      - scripts-workflow/staged-updater-gate.mjs
+      - scripts-workflow/tests/staged-updater-promotion.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  release-model:
+    name: Windows x64 / no-publish release rehearsal
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Verify Minisign and install the pinned fixture signer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'minisign-2.0.1-win64.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'minisign-pinned'
+          Invoke-WebRequest -Uri 'https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine 'c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9') {
+            throw 'Official Minisign zip SHA256 does not match the reviewed fixture'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $dest
+          $bin = Join-Path $dest 'minisign-win64/x86_64'
+          if (!(Test-Path -LiteralPath (Join-Path $bin 'minisign.exe') -PathType Leaf)) { throw 'Missing minisign' }
+          $bin >> $env:GITHUB_PATH
+          $root = Join-Path $env:RUNNER_TEMP 'netverge-staging-tauri'
+          npm install --prefix $root --ignore-scripts --no-audit --no-fund --save-exact '@tauri-apps/cli@2.12.6'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cliRoot = Join-Path $root 'node_modules/@tauri-apps/cli'
+          $pkg = Get-Content -LiteralPath (Join-Path $cliRoot 'package.json') -Raw | ConvertFrom-Json
+          if ($pkg.version -ne '2.12.6') { throw 'Unexpected Tauri CLI version' }
+          $entry = if ($pkg.bin -is [string]) { $pkg.bin } else { $pkg.bin.tauri }
+          $cli = Join-Path $cliRoot $entry
+          if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw 'Missing Tauri CLI JavaScript entry point' }
+          "TAURI_FIXTURE_CLI=$cli" >> $env:GITHUB_ENV
+      - name: Verify that invalid candidates cannot replace the previous channel
+        run: |
+          Remove-Item -ErrorAction SilentlyContinue Env:TAURI_SIGNING_PRIVATE_KEY,Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD,Env:TAURI_SIGNING_PRIVATE_KEY_PATH
+          node --test scripts-workflow/tests/staged-updater-promotion.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
