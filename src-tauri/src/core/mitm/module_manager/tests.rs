@@ -41,8 +41,14 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         let active = set_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha, true, &[])?;
         assert_eq!(active.modules[0].state, ModuleApprovalState::Active);
         let blob_v1 = sha256_hex(br#"{"version":1}"#);
+        let approvals = mitm_dir.join("module-approvals");
+        let saved = root.join("held-approvals");
+        std::fs::rename(&approvals, &saved)?;
+        prune_unreferenced_blobs(&mitm_dir);
+        std::fs::rename(&saved, &approvals)?;
         assert_eq!(
-            std::fs::read(mitm_dir.join(APPROVED_BLOBS_DIR).join(&blob_v1))?,
+            std::fs::read(mitm_dir.join(APPROVED_BLOBS_DIR).join(&blob_v1))
+                .context("approved bytes lost while the approvals directory was unavailable")?,
             br#"{"version":1}"#
         );
 
