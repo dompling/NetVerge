@@ -19,6 +19,7 @@ import useSWR from 'swr'
 import type { DiscoveredModulePreview } from '@/services/bindings'
 import {
   getMitmProfileModules,
+  revertMitmModuleApproval,
   setMitmModuleApproval,
   setMitmScriptAuthorization,
 } from '@/services/cmds'
@@ -68,6 +69,30 @@ export function ModuleListCard() {
         mod.id,
         mod.contentSha256,
         enabled,
+      )
+      await mutate(updated, { revalidate: false })
+    } catch (err) {
+      setActionError(errorDetail(err))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  // `revertAvailable` means an earlier approval was retained by the backend.
+  // Showing the control on a module with no approved revision would offer a
+  // swap that cannot happen.
+  const canRevert = (mod: DiscoveredModulePreview) =>
+    mod.revertAvailable && mod.approvedSha256 !== null
+
+  const revertApproval = async (mod: DiscoveredModulePreview) => {
+    if (!data.profileUid || !mod.approvedSha256) return
+    setBusyId(mod.id)
+    setActionError('')
+    try {
+      const updated = await revertMitmModuleApproval(
+        data.profileUid,
+        mod.id,
+        mod.approvedSha256,
       )
       await mutate(updated, { revalidate: false })
     } catch (err) {
@@ -170,6 +195,15 @@ export function ModuleListCard() {
                       onClick={() => void updateApproval(mod, false)}
                     >
                       Disable
+                    </Button>
+                  )}
+                  {canRevert(mod) && (
+                    <Button
+                      size="small"
+                      disabled={busyId !== null}
+                      onClick={() => void revertApproval(mod)}
+                    >
+                      Restore previous
                     </Button>
                   )}
                   {needsApproval ? (
