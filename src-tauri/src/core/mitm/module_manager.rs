@@ -691,14 +691,8 @@ pub async fn revert_module_approval(
         // until the user authorizes the restored script pins explicitly.
         grants.select(&snap);
         grants.revoke(&module_id);
-        let mut view = revert_module_approval_in_dirs(
-            &mitm_dir,
-            &profile_uid,
-            ws_root,
-            &module_id,
-            &expected_sha256,
-            &hosts,
-        )?;
+        let mut view =
+            revert_module_approval_in_dirs(&mitm_dir, &profile_uid, ws_root, &module_id, &expected_sha256, &hosts)?;
         ensure!(
             active_workspace_snapshot() == snap,
             "active profile changed; reload modules"
