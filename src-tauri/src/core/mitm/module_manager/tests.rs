@@ -31,6 +31,7 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         assert_eq!(preview.modules[0].id, "com.example.debug");
         assert_eq!(preview.modules[0].rewrite_count, 2);
         assert_eq!(preview.modules[0].state, ModuleApprovalState::Unapproved);
+        assert!(!preview.modules[0].revert_available, "a first approval has nothing to restore");
         assert_eq!(preview.modules[0].missing_mitm_hostnames, vec!["extra.example.test"]);
         assert!(!mitm_dir.join(COMPILED_MODULE_FILE).exists());
 
@@ -40,6 +41,7 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         let sha = preview.modules[0].content_sha256.clone();
         let active = set_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha, true, &[])?;
         assert_eq!(active.modules[0].state, ModuleApprovalState::Active);
+        assert!(!active.modules[0].revert_available, "a first approval has nothing to restore");
         let blob_v1 = sha256_hex(br#"{"version":1}"#);
         let approvals = mitm_dir.join("module-approvals");
         let saved = root.join("held-approvals");
@@ -56,6 +58,7 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
         std::fs::write(ws_a.join("assets/mock.json"), br#"{"version":2}"#)?;
         let edited = preview_modules_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws_a), &[])?;
         assert_eq!(edited.modules[0].state, ModuleApprovalState::UpdatePending);
+        assert!(!edited.modules[0].revert_available, "an edit is not a retained revision");
         write_compiled_snapshot_in_dirs(&mitm_dir, Some("prof-b"), Some(&ws_b))?;
         assert!(!mitm_dir.join(COMPILED_MODULE_FILE).exists());
         write_compiled_snapshot_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws_a))?;
@@ -66,17 +69,54 @@ fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Res
             br#"{"version":1}"#
         );
 
-        // Re-approving commits v2 and prunes the unreferenced v1 blob.
+        // Re-approving commits v2 and keeps v1 bytes as the revert target.
         let sha_v2 = edited.modules[0].content_sha256.clone();
         let reapproved =
             set_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha_v2, true, &[])?;
         assert_eq!(reapproved.modules[0].state, ModuleApprovalState::Active);
+        assert!(reapproved.modules[0].revert_available, "approving v2 retains v1");
         let blob_v2 = sha256_hex(br#"{"version":2}"#);
-        assert!(!mitm_dir.join(APPROVED_BLOBS_DIR).join(&blob_v1).exists());
+        assert_eq!(
+            std::fs::read(mitm_dir.join(APPROVED_BLOBS_DIR).join(&blob_v1))
+                .context("approval pruned the revision it can still revert to")?,
+            br#"{"version":1}"#
+        );
         assert_eq!(
             std::fs::read(mitm_dir.join(APPROVED_BLOBS_DIR).join(&blob_v2))?,
             br#"{"version":2}"#
         );
+
+        // Reverting needs only the store. Point the workspace asset at a third
+        // revision first: neither v1 nor v2 can then be re-read from disk.
+        std::fs::write(ws_a.join("assets/mock.json"), br#"{"version":3}"#)?;
+        assert_eq!(
+            revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", "stale", &[])
+                .unwrap_err()
+                .to_string(),
+            "module approval changed since it was shown; refresh before reverting"
+        );
+        let reverted =
+            revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha_v2, &[])?;
+        assert_eq!(reverted.modules[0].approved_sha256.as_deref(), Some(sha.as_str()));
+        assert!(reverted.modules[0].revert_available, "a revert keeps its own undo");
+        assert_eq!(
+            std::fs::read(mitm_dir.join(APPROVED_BLOBS_DIR).join(&blob_v1))
+                .context("reverted revision has no approved bytes")?,
+            br#"{"version":1}"#
+        );
+        let compiled = std::fs::read_to_string(mitm_dir.join(COMPILED_MODULE_FILE))?;
+        assert!(compiled.contains(&blob_v1));
+        assert!(!compiled.contains(&blob_v2));
+
+        // A second revert swaps back, so rollback is its own undo and neither
+        // revision's bytes are lost on the way.
+        let redone =
+            revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws_a, "com.example.debug", &sha, &[])?;
+        assert_eq!(redone.modules[0].approved_sha256.as_deref(), Some(sha_v2.as_str()));
+        assert!(redone.modules[0].revert_available);
+        for blob in [&blob_v1, &blob_v2] {
+            assert!(mitm_dir.join(APPROVED_BLOBS_DIR).join(blob).exists());
+        }
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&root);
