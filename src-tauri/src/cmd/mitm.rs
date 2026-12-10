@@ -173,6 +173,19 @@ pub async fn set_mitm_module_approval(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn revert_mitm_module_approval(
+    profile_uid: String,
+    module_id: String,
+    expected_sha256: String,
+) -> super::CmdResult<mitm::module_manager::ProfileModulesView> {
+    use super::StringifyErr as _;
+    mitm::module_manager::revert_module_approval(profile_uid, module_id, expected_sha256)
+        .await
+        .stringify_err()
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn set_mitm_script_authorization(
     profile_uid: String,
     module_id: String,
