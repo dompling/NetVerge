@@ -48,10 +48,12 @@ try {
       const want = formatted.toString().split('\n')
       const have = fs.readFileSync(BINDINGS, 'utf8').split('\n')
       console.error(`generated ${want.length} lines, committed ${have.length} lines`)
-      for (let i = 0; i < Math.max(want.length, have.length); i += 1) {
-        if (want[i] !== have[i]) {
-          console.error(`L${i + 1} gen=${JSON.stringify(want[i])} got=${JSON.stringify(have[i])}`)
-        }
+      for (const marker of ['DiscoveredModulePreview_Deserialize', 'DiscoveredModulePreview_Serialize']) {
+        const w = want.findIndex((line) => line === `export type ${marker} = {`)
+        const h = have.findIndex((line) => line === `export type ${marker} = {`)
+        console.error(`--- ${marker} gen@${w + 1} got@${h + 1}`)
+        console.error(`GEN ${JSON.stringify(want.slice(w, w + 22))}`)
+        console.error(`GOT ${JSON.stringify(have.slice(h, h + 22))}`)
       }
       process.exitCode = 1
     }
