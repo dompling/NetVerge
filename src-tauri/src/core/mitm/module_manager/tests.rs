@@ -269,7 +269,9 @@ scripts:
         assert_eq!(std::fs::read(&blob_path)?, original);
 
         approve(&pending.content_sha256, true)?;
-        assert!(!blob_path.exists());
+        // The superseded script bytes are retained as the revert target, so an
+        // approval can no longer assume they were pruned.
+        assert_eq!(std::fs::read(&blob_path)?, original);
         let next_blob = mitm.join(APPROVED_BLOBS_DIR).join(sha256_hex(changed));
         assert_eq!(std::fs::read(&next_blob)?, changed);
         let mut next = review()?;
