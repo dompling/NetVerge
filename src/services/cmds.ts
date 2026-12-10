@@ -519,6 +519,7 @@ export const getMitmProfileModules = commands.getMitmProfileModules
 export const previewMitmModuleSubscription =
   commands.previewMitmModuleSubscription
 export const setMitmModuleApproval = commands.setMitmModuleApproval
+export const revertMitmModuleApproval = commands.revertMitmModuleApproval
 export const setMitmScriptAuthorization = commands.setMitmScriptAuthorization
 export const replayMitmRequest = commands.replayMitmRequest
 export const armMitmResponsePreview = commands.armMitmResponsePreview
