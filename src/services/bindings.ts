@@ -110,6 +110,15 @@ export const commands = {
       'set_mitm_script_authorization',
       { profileUid, moduleId, expectedSha256, authorized },
     ),
+  revertMitmModuleApproval: (
+    profileUid: string,
+    moduleId: string,
+    expectedSha256: string,
+  ) =>
+    __TAURI_INVOKE<ProfileModulesView_Serialize>(
+      'revert_mitm_module_approval',
+      { profileUid, moduleId, expectedSha256 },
+    ),
   replayMitmRequest: (
     id: number,
     completedAt: string,
@@ -381,6 +390,7 @@ export type DiscoveredModulePreview_Deserialize = {
   manifestPath: string
   contentSha256: string
   approvedSha256?: string | null
+  revertAvailable: boolean
   enabled: boolean
   state: ModuleApprovalState
   proposedHostnames: string[]
@@ -401,6 +411,7 @@ export type DiscoveredModulePreview_Serialize = {
   manifestPath: string
   contentSha256: string
   approvedSha256: string | null
+  revertAvailable: boolean
   enabled: boolean
   state: ModuleApprovalState
   proposedHostnames: string[]
