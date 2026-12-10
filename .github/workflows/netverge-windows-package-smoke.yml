@@ -1,0 +1,134 @@
+name: NetVerge Windows installer smoke
+
+on:
+  push:
+    branches: [fix/netverge-windows-package-smoke]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HUSKY: '0'
+  NODE_OPTIONS: '--max-old-space-size=4096'
+  NETVERGE_SOURCE: d1f972b2abf1b0207964909ddca2bd6863126589
+
+jobs:
+  windows-x64-installer:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d1f972b2abf1b0207964909ddca2bd6863126589
+          persist-credentials: false
+
+      - name: Verify the reviewed source and clean runner
+        run: |
+          if ((git rev-parse HEAD) -ne $env:NETVERGE_SOURCE) { throw 'Unexpected checkout' }
+          if (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue) {
+            throw 'Refusing to install on a runner that already has the product or test service'
+          }
+          $appData = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
+          if (Test-Path -LiteralPath $appData) { throw 'Refusing to use existing profile data' }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: 'netverge-windows-installer-smoke'
+          workspaces: '. -> target'
+          cache-workspace-crates: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare the ordinary Windows bundle inputs
+        run: |
+          pnpm run prebuild x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build ordinary unsigned NSIS test installer
+        run: |
+          $override = Join-Path $env:RUNNER_TEMP 'netverge-package-smoke.json'
+          @{bundle=@{createUpdaterArtifacts=$false}} | ConvertTo-Json -Depth 4 |
+            Set-Content -LiteralPath $override -Encoding utf8NoBOM
+          pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis --config $override
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install and verify ordinary desktop startup
+        run: |
+          $artifact = @(Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis -File -Filter '*.exe')
+          if ($artifact.Count -ne 1) { throw "Expected exactly one NSIS installer, got $($artifact.Count)" }
+          $install = Join-Path $env:RUNNER_TEMP 'netverge-smoke-install'
+          if ((Test-Path -LiteralPath $install) -or ($install -match '\s')) {
+            throw 'Expected a fresh, unambiguous NSIS target path'
+          }
+          $setup = Start-Process -FilePath $artifact[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru
+          if (!$setup.WaitForExit(180000)) { $setup.Kill(); throw 'Installer timed out' }
+          if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
+
+          $exe = Join-Path $install 'clash-verge.exe'
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Installed executable missing' }
+          $identity = Start-Process -FilePath $exe -ArgumentList '--verify-test-package-isolation' -PassThru
+          if (!$identity.WaitForExit(20000)) { $identity.Kill(); throw 'Package identity check timed out' }
+          if ($identity.ExitCode -ne 78) { throw "Expected ordinary package identity exit 78, got $($identity.ExitCode)" }
+
+          $appData = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
+          New-Item -ItemType Directory -Path $appData -Force | Out-Null
+          $profile = Join-Path $appData 'verge.yaml'
+          if (Test-Path -LiteralPath $profile) { throw 'Unexpected existing profile' }
+          @(
+            'enable_system_proxy: false'
+            'enable_tun_mode: false'
+            'enable_silent_start: false'
+            'auto_check_update: false'
+          ) | Set-Content -LiteralPath $profile -Encoding utf8NoBOM
+
+          $app = Start-Process -FilePath $exe -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(60)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Desktop exited before opening: $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 500
+            } while ([DateTime]::UtcNow -lt $deadline)
+            if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No native window observed within 60 seconds' }
+            Write-Host 'Verified: NSIS install, ordinary identity gate, and a desktop window with proxy/TUN disabled.'
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+
+          $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'netverge-unsigned-test-artifact')
+          Copy-Item -LiteralPath $artifact[0].FullName -Destination $out.FullName
+          $hash = (Get-FileHash -LiteralPath $artifact[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("source: $env:NETVERGE_SOURCE","SHA256: $hash","unsigned runner-only test build; not for production") |
+            Set-Content -LiteralPath (Join-Path $out.FullName 'BUILD-EVIDENCE.txt') -Encoding utf8NoBOM
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: netverge-windows-x64-unsigned-smoke-d1f972b
+          path: ${{ runner.temp }}/netverge-unsigned-test-artifact/
+          if-no-files-found: error
+          retention-days: 5
