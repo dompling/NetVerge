@@ -49,6 +49,8 @@ pub struct DiscoveredModulePreview {
     pub manifest_path: String,
     pub content_sha256: String,
     pub approved_sha256: Option<String>,
+    /// Whether a previous approval was retained and can be restored.
+    pub revert_available: bool,
     pub enabled: bool,
     pub state: ModuleApprovalState,
     pub proposed_hostnames: Vec<String>,
@@ -104,6 +106,20 @@ struct ApprovedModuleEntry {
     // These pins do not grant permission to execute scripts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     approved_scripts: Vec<PinnedScript>,
+    // Retained on every approval so the previous revision can be restored
+    // without network access or the module files that produced it. Replaced,
+    // never stacked; nil for the first approval of a module.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revert: Option<Box<ApprovedRevision>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovedRevision {
+    sha256: String,
+    rewrites: CompiledModuleRewrites,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scripts: Vec<PinnedScript>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -219,6 +235,16 @@ fn prune_unreferenced_blobs(mitm_dir: &Path) {
             }
             for script in &rec.approved_scripts {
                 keep.insert(script.source_sha256.clone());
+            }
+            // The revert target must survive until a new approval replaces it,
+            // otherwise rollback would restore a manifest whose assets are gone.
+            if let Some(revert) = &rec.revert {
+                for local in &revert.rewrites.local {
+                    keep.insert(local.body_sha256.clone());
+                }
+                for script in &revert.scripts {
+                    keep.insert(script.source_sha256.clone());
+                }
             }
         }
     }
@@ -344,6 +370,9 @@ pub(crate) fn preview_modules_in_dirs(
     let mut previews = Vec::with_capacity(ordered.len());
     for item in ordered {
         let approved = store.modules.get(&item.id);
+        // Reported separately from the state: a rollback target exists whenever
+        // a prior approval was retained, even while the on-disk module is edited.
+        let revert_available = approved.is_some_and(|rec| rec.revert.is_some());
         let (enabled, approved_sha256, state) = match approved {
             None => (false, None, ModuleApprovalState::Unapproved),
             Some(rec) if rec.approved_sha256 != item.content_sha256 || rec.approved_scripts != item.scripts => (
@@ -381,6 +410,7 @@ pub(crate) fn preview_modules_in_dirs(
             manifest_path: item.manifest_path.clone(),
             content_sha256: item.content_sha256.clone(),
             approved_sha256,
+            revert_available,
             enabled,
             state,
             proposed_hostnames: item.proposed_hostnames.clone(),
@@ -439,6 +469,20 @@ pub(crate) fn set_module_approval_in_dirs(
         if !store.order.iter().any(|id| id == module_id) {
             store.order.push(module_id.to_owned());
         }
+        // Approving changed content keeps the revision in force right now as
+        // the one reverts restore. Re-approving identical content keeps the
+        // existing slot instead of overwriting it with a copy of itself.
+        let revert = store.modules.remove(module_id).and_then(|entry| {
+            if entry.approved_sha256 != found.content_sha256 || entry.approved_scripts != found.scripts {
+                Some(Box::new(ApprovedRevision {
+                    sha256: entry.approved_sha256,
+                    rewrites: entry.approved_rewrites,
+                    scripts: entry.approved_scripts,
+                }))
+            } else {
+                entry.revert
+            }
+        });
         store.modules.insert(
             module_id.to_owned(),
             ApprovedModuleEntry {
@@ -446,6 +490,7 @@ pub(crate) fn set_module_approval_in_dirs(
                 approved_sha256: found.content_sha256,
                 approved_rewrites: found.compiled,
                 approved_scripts: found.scripts,
+                revert,
             },
         );
     } else {
@@ -464,6 +509,62 @@ pub(crate) fn set_module_approval_in_dirs(
     if enabled {
         stage_approved_blobs(mitm_dir, &found.blobs)?;
     }
+    let store_path = approval_file(mitm_dir, profile_uid)?;
+    write_atomic_private(&store_path, &store_bytes)?;
+    write_compiled_snapshot_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root))?;
+    prune_unreferenced_blobs(mitm_dir);
+    preview_modules_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root), active_mitm_hosts)
+}
+
+/// Restores the retained revision recorded by the last approval of `module_id`.
+///
+/// Reads nothing but the approval store, so a rollback still works offline and
+/// after the module files that produced the revision are gone. The restored
+/// revision is swapped into the current slot and the revision that was just
+/// replaced becomes the new revert target, which makes this its own undo.
+pub(crate) fn revert_module_approval_in_dirs(
+    mitm_dir: &Path,
+    profile_uid: &str,
+    workspace_root: &Path,
+    module_id: &str,
+    expected_sha256: &str,
+    active_mitm_hosts: &[String],
+) -> Result<ProfileModulesView> {
+    ensure!(valid_module_id(module_id), "invalid module ID");
+    let mut store = read_approval_store(mitm_dir, profile_uid)?;
+    let entry = store
+        .modules
+        .get_mut(module_id)
+        .with_context(|| format!("module \"{module_id}\" has no approved revision"))?;
+    ensure!(
+        entry.approved_sha256 == expected_sha256,
+        "module approval changed since it was shown; refresh before reverting"
+    );
+    let previous = entry
+        .revert
+        .take()
+        .context("module has no retained previous revision to restore")?;
+    ensure!(
+        valid_hex_sha256(&previous.sha256),
+        "retained module revision is invalid"
+    );
+    let ApprovedRevision {
+        sha256,
+        rewrites,
+        scripts,
+    } = *previous;
+    let current = ApprovedRevision {
+        sha256: std::mem::replace(&mut entry.approved_sha256, sha256),
+        rewrites: std::mem::replace(&mut entry.approved_rewrites, rewrites),
+        scripts: std::mem::replace(&mut entry.approved_scripts, scripts),
+    };
+    // Enabled state is not part of a revision: a disabled module stays disabled.
+    entry.revert = Some(Box::new(current));
+    let store_bytes = serde_json::to_vec(&store)?;
+    ensure!(
+        store_bytes.len() as u64 <= super::settings::MAX_YAML,
+        "module approval store exceeds size limit"
+    );
     let store_path = approval_file(mitm_dir, profile_uid)?;
     write_atomic_private(&store_path, &store_bytes)?;
     write_compiled_snapshot_in_dirs(mitm_dir, Some(profile_uid), Some(workspace_root))?;
@@ -551,6 +652,51 @@ pub async fn set_module_approval(
             &module_id,
             &expected_sha256,
             enabled,
+            &hosts,
+        )?;
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
+        grants.apply(&snap, &mut view);
+        drop(grants);
+        Ok(view)
+    })
+    .await?
+}
+
+pub async fn revert_module_approval(
+    profile_uid: String,
+    module_id: String,
+    expected_sha256: String,
+) -> Result<ProfileModulesView> {
+    let mitm_dir = mitm_data_dir()?;
+    let snap = active_workspace_snapshot();
+    ensure!(
+        snap.uid.as_deref() == Some(profile_uid.as_str()),
+        "active profile changed; reload modules"
+    );
+    let hosts = super::route_runtime::configured_hostnames().await?;
+    tokio::task::spawn_blocking(move || {
+        let mut grants = SCRIPT_AUTHORIZATIONS.lock();
+        ensure!(
+            active_workspace_snapshot() == snap,
+            "active profile changed; reload modules"
+        );
+        let ws_root = snap
+            .root
+            .as_deref()
+            .context("active profile has no dedicated workspace")?;
+        // Restoring earlier bytes is not new consent: execution stays revoked
+        // until the user authorizes the restored script pins explicitly.
+        grants.select(&snap);
+        grants.revoke(&module_id);
+        let mut view = revert_module_approval_in_dirs(
+            &mitm_dir,
+            &profile_uid,
+            ws_root,
+            &module_id,
+            &expected_sha256,
             &hosts,
         )?;
         ensure!(
