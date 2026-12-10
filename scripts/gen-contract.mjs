@@ -45,6 +45,16 @@ try {
       console.error(
         'IPC bindings are out of date. Run pnpm gen:contract and commit the generated file.',
       )
+      const want = formatted.toString().split('\n')
+      const have = fs.readFileSync(BINDINGS, 'utf8').split('\n')
+      for (let i = 0; i < Math.max(want.length, have.length); i += 1) {
+        if (want[i] !== have[i]) {
+          console.error(`first difference at line ${i + 1}`)
+          console.error(`generated: ${JSON.stringify(want[i])}`)
+          console.error(`committed: ${JSON.stringify(have[i])}`)
+          break
+        }
+      }
       process.exitCode = 1
     }
   } else {
