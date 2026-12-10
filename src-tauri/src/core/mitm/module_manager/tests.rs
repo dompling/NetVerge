@@ -122,22 +122,26 @@ fn revert_fixture(tag: &str) -> Result<(PathBuf, PathBuf, PathBuf)> {
 fn reverts_to_the_retained_revision_without_rereading_the_workspace() -> Result<()> {
     let (root, mitm_dir, ws) = revert_fixture("restore")?;
     let result = (|| -> Result<()> {
-        let first =
-            preview_modules_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws), &[])?.modules[0].content_sha256.clone();
+        let first = preview_modules_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws), &[])?.modules[0]
+            .content_sha256
+            .clone();
         let approved = set_module_approval_in_dirs(&mitm_dir, "prof-a", &ws, "com.example.debug", &first, true, &[])?;
-        assert!(!approved.modules[0].revert_available, "the first approval has no earlier revision");
+        assert!(
+            !approved.modules[0].revert_available,
+            "the first approval has no earlier revision"
+        );
 
         std::fs::write(ws.join("assets/mock.json"), br#"{"version":2}"#)?;
-        let second =
-            preview_modules_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws), &[])?.modules[0].content_sha256.clone();
+        let second = preview_modules_in_dirs(&mitm_dir, Some("prof-a"), Some(&ws), &[])?.modules[0]
+            .content_sha256
+            .clone();
         let approved = set_module_approval_in_dirs(&mitm_dir, "prof-a", &ws, "com.example.debug", &second, true, &[])?;
         assert!(approved.modules[0].revert_available, "approving v2 retains v1");
 
         // Point the workspace at a third revision: neither stored revision can
         // be recovered from disk, so the restore has to come from the store.
         std::fs::write(ws.join("assets/mock.json"), br#"{"version":3}"#)?;
-        if let Err(err) = revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws, "com.example.debug", "stale", &[])
-        {
+        if let Err(err) = revert_module_approval_in_dirs(&mitm_dir, "prof-a", &ws, "com.example.debug", "stale", &[]) {
             assert_eq!(
                 err.to_string(),
                 "module approval changed since it was shown; refresh before reverting"
@@ -160,7 +164,12 @@ fn reverts_to_the_retained_revision_without_rereading_the_workspace() -> Result<
         assert_eq!(redone.modules[0].approved_sha256.as_deref(), Some(second.as_str()));
         for version in [1, 2] {
             let bytes = format!("{{\"version\":{version}}}");
-            assert!(mitm_dir.join(APPROVED_BLOBS_DIR).join(sha256_hex(bytes.as_bytes())).exists());
+            assert!(
+                mitm_dir
+                    .join(APPROVED_BLOBS_DIR)
+                    .join(sha256_hex(bytes.as_bytes()))
+                    .exists()
+            );
         }
         Ok(())
     })();
