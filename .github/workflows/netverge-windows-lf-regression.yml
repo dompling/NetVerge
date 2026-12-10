@@ -1,0 +1,68 @@
+name: NetVerge Windows LF regression
+
+on:
+  push:
+    branches: [fix/windows-lf-dev-validation]
+    paths: [biome.json]
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  formatting:
+    name: Windows x64 / LF regression
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check that only the LF setting changed from the dev base
+        run: |
+          test "$(git rev-parse HEAD~2)" = 4015f37eb3842e5c8fbe97804d4ece1ed8a062b1
+          test "$(git diff --name-only HEAD^ HEAD)" = biome.json
+          git show HEAD~2:biome.json > biome-lf-baseline.tmp
+          node -e "const f=require('node:fs');const baseline=f.readFileSync('biome-lf-baseline.tmp','utf8');if(!baseline.includes('\"lineEnding\": \"auto\"')||baseline.replace('\"lineEnding\": \"auto\"','\"lineEnding\": \"lf\"')!==f.readFileSync('biome.json','utf8'))process.exit(1)"
+          rm biome-lf-baseline.tmp
+      - name: Prove Biome rejects the old default and CRLF but accepts LF
+        run: |
+          probe=src/netverge-lf-regression-probe.ts
+          test ! -e "$probe"
+          trap 'git restore -- biome.json; rm -f "$probe"' EXIT
+          git show HEAD~2:biome.json > biome.json
+          printf 'export const windowsLfProbe = 1\n' > "$probe"
+          if pnpm exec biome format "$probe" --colors=off >"$RUNNER_TEMP/biome-baseline.log" 2>&1; then
+            echo 'Expected the original platform-dependent format check to reject the LF fixture.'
+            exit 1
+          fi
+          grep -F 'Formatter would have printed the following content' "$RUNNER_TEMP/biome-baseline.log"
+          git restore -- biome.json
+          pnpm exec biome format "$probe" --colors=off
+          printf 'export const windowsLfProbe = 1\r\n' > "$probe"
+          if pnpm exec biome format "$probe" --colors=off >"$RUNNER_TEMP/biome-crlf.log" 2>&1; then
+            echo 'Explicit LF did not reject the CRLF fixture.'
+            exit 1
+          fi
+          grep -F 'Formatter would have printed the following content' "$RUNNER_TEMP/biome-crlf.log"
+      - name: Check formatting of the entire dev-based candidate
+        run: |
+          pnpm format:check
+          git diff --exit-code
