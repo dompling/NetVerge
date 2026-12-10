@@ -2,7 +2,7 @@ name: NetVerge P0 Windows checks
 
 on:
   push:
-    branches: [fix/netverge-p0-windows]
+    branches: [fix/netverge-p0-windows, integration/netverge-completed-windows]
 
 permissions:
   contents: read
