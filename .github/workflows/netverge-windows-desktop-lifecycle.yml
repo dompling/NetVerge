@@ -1,0 +1,138 @@
+name: NetVerge Windows ordinary desktop lifecycle
+
+on:
+  push:
+    branches: [fix/windows-desktop-lifecycle-e2e]
+    paths:
+      - .github/workflows/netverge-windows-desktop-lifecycle.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  desktop:
+    name: Windows x64 / ordinary desktop lifecycle
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NETVERGE_SOURCE: d1f972b2abf1b0207964909ddca2bd6863126589
+      NETVERGE_ARTIFACT_DIGEST: 9b3fae14221c41774a332afa6d82378414b5fbe750379fdf27c2c0e1c1c70ec4
+    steps:
+      - name: Download and verify the prior unsigned smoke-test installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'dompling/NetVerge') { throw 'Unexpected repository' }
+          $archive = Join-Path $env:RUNNER_TEMP 'netverge-desktop-lifecycle.zip'
+          $bundle = Join-Path $env:RUNNER_TEMP 'netverge-desktop-lifecycle-bundle'
+          curl.exe --fail --silent --show-error --location --max-time 120 --header "Authorization: Bearer $env:GH_TOKEN" --output $archive 'https://api.github.com/repos/dompling/NetVerge/actions/artifacts/16386206182/zip'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned GitHub artifact' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $env:NETVERGE_ARTIFACT_DIGEST) {
+            throw 'Archive digest differs from the original smoke workflow artifact'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $bundle
+          $installer = @(Get-ChildItem -LiteralPath $bundle -File -Filter '*.exe')
+          if ($installer.Count -ne 1) { throw "Expected exactly one installer, got $($installer.Count)" }
+          $evidence = Get-Content -LiteralPath (Join-Path $bundle 'BUILD-EVIDENCE.txt')
+          if ($evidence -notcontains "source: $env:NETVERGE_SOURCE") { throw 'Wrong application source' }
+          $hash = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($evidence -notcontains "SHA256: $hash") { throw 'Installer hash differs from original CI evidence' }
+          Write-Host "PASS: exact prior installer source $env:NETVERGE_SOURCE"
+          "NETVERGE_INSTALLER=$($installer[0].FullName)" >> $env:GITHUB_ENV
+      - name: Install, open twice, and uninstall without deleting local data
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $services = 'clash_verge_service','clash_verge_service_dev'
+          $appData = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
+          $install = Join-Path $env:RUNNER_TEMP 'netverge-lifecycle-install'
+          if ((Test-Path -LiteralPath $appData) -or (Test-Path -LiteralPath $install) -or $install -match '\s' -or
+              @(Get-Service -Name $services -ErrorAction SilentlyContinue).Count -gt 0) {
+            throw 'This test requires a fresh Windows runner, no existing app data or service, and a simple install path'
+          }
+          function Wait-NativeProcess($proc, [int]$timeout, [string]$operation) {
+            if (!$proc.WaitForExit($timeout)) { $proc.Kill(); throw "$operation timed out" }
+            return $proc.ExitCode
+          }
+          $setup = Start-Process -FilePath $env:NETVERGE_INSTALLER -ArgumentList @('/S', "/D=$install") -PassThru
+          if ((Wait-NativeProcess $setup 180000 'Install') -ne 0) { throw "NSIS install exited $($setup.ExitCode)" }
+          $exe = Join-Path $install 'clash-verge.exe'
+          $uninstaller = Join-Path $install 'uninstall.exe'
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+            throw 'Expected application and uninstaller are not both present'
+          }
+          $identity = Start-Process -FilePath $exe -ArgumentList '--verify-test-package-isolation' -PassThru
+          if ((Wait-NativeProcess $identity 20000 'Ordinary identity preflight') -ne 78) {
+            throw "Unexpected ordinary identity preflight exit $($identity.ExitCode)"
+          }
+          Write-Host 'PASS: NSIS install and ordinary package identity'
+
+          $profile = Join-Path $appData 'verge.yaml'
+          if (Test-Path -LiteralPath $profile) { throw 'Unexpected pre-existing profile' }
+          New-Item -ItemType Directory -Path $appData -Force | Out-Null
+          @(
+            'enable_system_proxy: false'
+            'enable_tun_mode: false'
+            'enable_silent_start: false'
+            'auto_check_update: false'
+          ) | Set-Content -LiteralPath $profile -Encoding utf8NoBOM
+          $marker = Join-Path $appData 'netverge-lifecycle-test-marker.txt'
+          Set-Content -LiteralPath $marker -Value 'runner-only local data marker' -Encoding utf8NoBOM
+          $markerDigest = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+
+          function Assert-LocalData {
+            if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $markerDigest) {
+              throw 'Synthetic local app data was deleted or modified'
+            }
+            $settings = Get-Content -LiteralPath $profile
+            foreach ($field in @('enable_system_proxy','enable_tun_mode','auto_check_update')) {
+              if ($settings -notcontains "${field}: false") { throw "Unexpected setting $field" }
+            }
+          }
+          function Show-OrdinaryWindow([string]$phase) {
+            $proc = Start-Process -FilePath $exe -PassThru
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(60)
+              do {
+                $proc.Refresh()
+                if ($proc.HasExited) { throw "$phase exited early: $($proc.ExitCode)" }
+                if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+                  Write-Host "PASS: $phase opened a native desktop window"
+                  return
+                }
+                Start-Sleep -Milliseconds 500
+              } while ([DateTime]::UtcNow -lt $deadline)
+              throw "$phase did not open a native window within 60 seconds"
+            } finally {
+              $proc.Refresh()
+              if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+              if (!$proc.WaitForExit(10000)) { throw "$phase did not terminate" }
+            }
+          }
+
+          Show-OrdinaryWindow 'First launch'
+          Assert-LocalData
+          Show-OrdinaryWindow 'Relaunch'
+          Assert-LocalData
+
+          $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
+          if ((Wait-NativeProcess $remove 90000 'Uninstall launcher') -ne 0) {
+            throw "NSIS uninstall launcher exited $($remove.ExitCode)"
+          }
+          # NSIS can delegate the actual uninstall to a second process.
+          $deadline = [DateTime]::UtcNow.AddSeconds(60)
+          do {
+            $remainingServices = @(Get-Service -Name $services -ErrorAction SilentlyContinue)
+            if (!(Test-Path -LiteralPath $exe) -and !(Test-Path -LiteralPath $uninstaller) -and $remainingServices.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 500
+          } while ([DateTime]::UtcNow -lt $deadline)
+          if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstaller) -or $remainingServices.Count -gt 0) {
+            throw 'App binary, uninstaller, or product service still exists after uninstall'
+          }
+          Assert-LocalData
+          Write-Host 'PASS: uninstall removed binaries/service and preserved synthetic local app data'
