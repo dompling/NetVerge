@@ -35,7 +35,7 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Missing fixture root')
 createRoot(root).render(
   <main>
-    <h1>NetVerge Offline Review Test</h1>
+    <h1>Offline review interface ready</h1>
     <p>Isolated test package. Only synthetic data.</p>
     <ModuleSubscriptionPreviewButton profileUid="offline-ui-fixture" />
   </main>,
@@ -48,6 +48,7 @@ const error = 'virtual:netverge-offline-error'
 await build({
   configFile: false,
   root: frontend,
+  base: './',
   resolve: {
     alias: [
       { find: '@/services/cmds', replacement: fixture },
@@ -103,7 +104,7 @@ const config = {
       { title: 'NetVerge Offline Review Test', width: 1000, height: 850 },
     ],
     security: {
-      csp: "default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'",
+      csp: "default-src 'self'; script-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'",
     },
   },
   bundle: {

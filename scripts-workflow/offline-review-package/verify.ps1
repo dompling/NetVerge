@@ -73,7 +73,7 @@ $app = $null
 try {
   $app = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
   $window = Wait-Match { Window-Of $app } 'separate installed test window'
-  $null = Wait-Match { Find-Name $window 'NetVerge Offline Review Test' } 'offline fixture heading'
+  $null = Wait-Match { Find-Name $window 'Offline review interface ready' } 'rendered fixture heading (not the window title)'
   Click-Name $window 'Preview subscription'
   $null = Wait-Match { Find-Name $window 'No saved reviews for this profile.' } 'empty history'
   $inputProvider = Wait-Match { Find-Name $window 'HTTPS manifest URL' $valuePattern } 'manifest text input'
@@ -95,6 +95,18 @@ try {
   Check-History $window
   if (Find-Name $window 'Save review record') { throw 'A preview had already run after restarting' }
   Write-Host 'PASS: installed NetVerge UI fixture preview, save, and read persisted review after clean process restart.'
+} catch {
+  if ($null -ne $app -and !$app.HasExited) {
+    try {
+      $root = Window-Of $app
+      if ($root) {
+        $known = @('Offline review interface ready', 'Preview subscription', 'Module subscription preview', 'HTTPS manifest URL', 'Fetch preview', 'Save review record', 'Saved review records', 'No saved reviews for this profile.')
+        $observed = @($root.FindAll($scope, $always) | ForEach-Object { $_.Current.Name } | Where-Object { $known -contains $_ } | Select-Object -Unique)
+        Write-Host "Known fixture controls: $($observed -join ', ')"
+      }
+    } catch { Write-Host 'Fixture control diagnostics unavailable' }
+  }
+  throw
 } finally {
   if ($null -ne $app -and !$app.HasExited) {
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { Stop-Process -Id $app.Id -Force }
