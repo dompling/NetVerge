@@ -89,6 +89,8 @@ jobs:
           workspace=config::workspace::publication_tests
           publication=core::mitm::module_manager::publication::tests
           cases=(
+            "core::backup::tests::backup_reads_regular_profile_but_skips_file_link"
+            "core::backup::tests::backup_preserves_nested_profiles"
             "${acl}::tests::private_storage_accepts_inheritance_and_rejects_foreign_access_without_repairing"
             "${acl}::policy::tests::key_and_directory_reject_every_foreign_allow"
             "${acl}::policy::tests::parent_may_be_readable_but_not_replaceable_by_another_principal"
