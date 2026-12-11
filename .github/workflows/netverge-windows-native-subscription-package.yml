@@ -14,7 +14,7 @@ concurrency:
 env:
   HUSKY: '0'
   NODE_OPTIONS: '--max-old-space-size=4096'
-  NETVERGE_SOURCE: 1c1ac35756d3dac6d36f008ba579637345a33d20
+  NETVERGE_SOURCE: c306ad81e3ca960cf1d30d7525add862203bea3c
 
 jobs:
   windows-x64-installer:
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 1c1ac35756d3dac6d36f008ba579637345a33d20
+          ref: c306ad81e3ca960cf1d30d7525add862203bea3c
           persist-credentials: false
 
       - name: Verify the reviewed source and clean runner
@@ -103,7 +103,7 @@ jobs:
           done
           echo 'Verified subscription preview and review-history entry points in the embedded frontend build.'
 
-      - name: Install and verify ordinary desktop startup
+      - name: Verify ordinary install, startup, and uninstall
         run: |
           $artifact = @(Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis -File -Filter '*.exe')
           if ($artifact.Count -ne 1) { throw "Expected exactly one NSIS installer, got $($artifact.Count)" }
@@ -147,6 +147,24 @@ jobs:
             if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
           }
 
+          $uninstaller = Join-Path $install 'uninstall.exe'
+          if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller missing' }
+          $sentinel = Join-Path $appData 'netverge-smoke-sentinel.txt'
+          $sentinelText = 'Synthetic profile data for Windows package smoke'
+          Set-Content -LiteralPath $sentinel -Value $sentinelText -Encoding utf8NoBOM
+          $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
+          if (!$remove.WaitForExit(180000)) { $remove.Kill(); throw 'Uninstaller timed out' }
+          if ($remove.ExitCode -ne 0) { throw "Uninstaller exited $($remove.ExitCode)" }
+          if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstaller) -or
+              (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue)) {
+            throw 'App binary, uninstaller, or product service still exists after uninstall'
+          }
+          if (!(Test-Path -LiteralPath $sentinel -PathType Leaf) -or
+              (Get-Content -LiteralPath $sentinel -Raw).TrimEnd() -ne $sentinelText) {
+            throw 'Uninstall did not preserve synthetic local app data'
+          }
+          Write-Host 'PASS: uninstall removed binaries/service and preserved synthetic local app data'
+
           $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'netverge-unsigned-test-artifact')
           Copy-Item -LiteralPath $artifact[0].FullName -Destination $out.FullName
           $hash = (Get-FileHash -LiteralPath $artifact[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -155,7 +173,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: netverge-windows-x64-unsigned-native-subscription-1c1ac35
+          name: netverge-windows-x64-unsigned-native-subscription-c306ad8
           path: ${{ runner.temp }}/netverge-unsigned-test-artifact/
           if-no-files-found: error
           retention-days: 5
