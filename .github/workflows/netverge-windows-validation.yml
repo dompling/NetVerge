@@ -2,6 +2,8 @@ name: NetVerge Windows validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/windows-validation]
 
 permissions:
   contents: read
