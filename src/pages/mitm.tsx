@@ -30,8 +30,10 @@ import {
   MITM_MODULES_KEY,
   ModuleListCard,
 } from '@/components/mitm/module-list-card'
+import { ModuleSubscriptionPreviewButton } from '@/components/mitm/module-subscription-preview'
 import { RecentRequests } from '@/components/mitm/recent-requests'
 import { HeaderRuleEditor } from '@/components/mitm/response-rule-editor'
+import { useProfiles } from '@/hooks/use-profiles'
 import {
   exportMitmPublicCa,
   getMitmStatus,
@@ -54,6 +56,14 @@ const MitmPage = () => {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const { mutate: revalidate } = useSWRConfig()
+  const { current: profile, error: profileError } = useProfiles()
+  const previewProfileUid =
+    !profileError &&
+    profile?.uid &&
+    (profile.type === 'local' || profile.type === 'remote') &&
+    profile.file === `${profile.uid}/config.yaml`
+      ? profile.uid
+      : null
   // The route is mounted only while visiting MITM. Never poll native stores.
   const { data, error, isValidating, mutate } = useSWR(
     'netverge-mitm-certificate-status',
@@ -218,6 +228,22 @@ const MitmPage = () => {
                 {t('settings.mitm.serviceRestartRequired')}
               </Alert>
             )}
+          </Card>
+        )}
+        {previewProfileUid && (
+          <Card variant="outlined" sx={{ p: 2 }}>
+            <Stack
+              direction="row"
+              sx={{ alignItems: 'center', justifyContent: 'space-between' }}
+            >
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                Module subscription
+              </Typography>
+              <ModuleSubscriptionPreviewButton
+                key={previewProfileUid}
+                profileUid={previewProfileUid}
+              />
+            </Stack>
           </Card>
         )}
         {(live || status?.serviceModeRequested) && (
