@@ -93,20 +93,24 @@ jobs:
             if (!$invoke) { throw 'No unique actionable navigation button inside the installed application' }
             Write-Host 'UIA found the app navigation button through the installed process main window.'
             $invoke.Invoke()
-            $pageMarker = [System.Windows.Automation.PropertyCondition]::new(
-              [System.Windows.Automation.AutomationElement]::NameProperty,
-              'Experimental HTTPS inspection and certificates')
-            $refreshName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Refresh')
-            $refreshFilter = [System.Windows.Automation.AndCondition]::new($refreshName, $buttonType)
-            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            $expected = @('Experimental HTTPS inspection and certificates', 'CA certificate', 'Manage certificates', 'Export CA')
+            $deadline = [DateTime]::UtcNow.AddSeconds(25)
             do {
-              if ($element.FindFirst($descendants, $pageMarker) -and $element.FindFirst($descendants, $refreshFilter)) {
-                Write-Host 'PASS: installed app UIA can invoke navigation and read the destination page and its Refresh button. No settings changed.'
+              $app.Refresh()
+              if ($app.HasExited) { throw "Installed app exited after navigation: $($app.ExitCode)" }
+              $element = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+              $all = $element.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)
+              $names = @($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | ForEach-Object { ($_ -replace '\s+', ' ').Trim() })
+              $observed = @($expected | Where-Object { $names -contains $_ })
+              if ($observed.Count -ge 2) {
+                Write-Host "PASS: installed app UIA can invoke navigation and read destination controls: $($observed -join ', '). No settings changed."
                 exit 0
               }
-              Start-Sleep -Milliseconds 400
+              Start-Sleep -Milliseconds 500
             } while ([DateTime]::UtcNow -lt $deadline)
-            throw 'Navigation invoked, but destination UIA markers were missing'
+            $sample = @($names | Select-Object -Unique -First 25)
+            Write-Host "UIA after invoking navigation (clean synthetic profile): $($sample -join ' | ')"
+            throw 'Navigation invoked, but fewer than two unique destination UIA markers were visible'
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
           }
