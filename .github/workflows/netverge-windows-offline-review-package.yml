@@ -1,0 +1,89 @@
+name: NetVerge Windows offline review test package
+on:
+  push:
+    branches: [test/windows-offline-review-package]
+permissions:
+  contents: read
+env:
+  HUSKY: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  NETVERGE_SOURCE: 1c1ac35756d3dac6d36f008ba579637345a33d20
+jobs:
+  isolated-offline-package:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 1c1ac35756d3dac6d36f008ba579637345a33d20
+          path: candidate
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Build the exact candidate's review UI with offline fixture data
+        working-directory: candidate
+        run: |
+          if ((git rev-parse HEAD) -ne $env:NETVERGE_SOURCE) { throw 'Unexpected UI source' }
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath ../scripts-workflow/offline-review-package/build.mjs -Destination .desktop-review-build-ci.mjs
+          $harness = Join-Path $env:RUNNER_TEMP 'netverge-offline-review'
+          node .desktop-review-build-ci.mjs $harness
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the separate offline NSIS installer
+        run: |
+          $harness = Join-Path $env:RUNNER_TEMP 'netverge-offline-review'
+          $cli = Join-Path $env:GITHUB_WORKSPACE 'candidate/node_modules/@tauri-apps/cli/tauri.js'
+          Push-Location $harness
+          try {
+            node $cli build --ci --no-sign --target x86_64-pc-windows-msvc --bundles nsis
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+      - name: Install to a fresh test-only path
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a clean hosted runner only' }
+          $harness = Join-Path $env:RUNNER_TEMP 'netverge-offline-review'
+          $setups = @(Get-ChildItem (Join-Path $harness 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis') -File -Filter '*.exe')
+          if ($setups.Count -ne 1) { throw 'Expected one isolated NSIS installer' }
+          $install = Join-Path $env:RUNNER_TEMP 'netverge-offline-review-install'
+          $product = 'io.github.clash-verge-rev.clash-verge-rev'
+          $fixture = 'io.github.dompling.netverge.offline-review-fixture'
+          foreach ($id in @($product, $fixture)) {
+            if ((Test-Path (Join-Path $env:APPDATA $id)) -or (Test-Path (Join-Path $env:LOCALAPPDATA $id))) {
+              throw 'Refusing to use existing desktop data'
+            }
+          }
+          if ((Test-Path $install) -or $install -match '\s') { throw 'Expected a new unambiguous NSIS path' }
+          $setup = Start-Process -FilePath $setups[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru
+          if (!$setup.WaitForExit(180000)) { $setup.Kill(); throw 'Installer timed out' }
+          if ($setup.ExitCode -ne 0) { throw "Installer exited $($setup.ExitCode)" }
+          $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'netverge-offline-review-artifact')
+          Copy-Item -LiteralPath $setups[0].FullName -Destination $out.FullName
+          $hash = (Get-FileHash -LiteralPath $setups[0].FullName).Hash.ToLowerInvariant()
+          @("UI source: $env:NETVERGE_SOURCE", "SHA256: $hash", 'Isolated test-only shell; synthetic preview; no production backend or network functionality.') |
+            Set-Content -LiteralPath (Join-Path $out.FullName 'BUILD-EVIDENCE.txt') -Encoding utf8NoBOM
+      - name: Click preview and save, restart and verify the record
+        shell: powershell
+        run: ./scripts-workflow/offline-review-package/verify.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: netverge-offline-review-fixture-windows-x64
+          path: ${{ runner.temp }}/netverge-offline-review-artifact/
+          if-no-files-found: error
+          retention-days: 5
