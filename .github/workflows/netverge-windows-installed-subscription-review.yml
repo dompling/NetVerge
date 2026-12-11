@@ -1,4 +1,4 @@
-name: NetVerge Windows native UI preflight
+name: NetVerge Windows installed read-only preview availability
 
 on:
   push:
@@ -22,15 +22,15 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: 48706334022
-          artifact-ids: 16485830520
+          run-id: 48791121058
+          artifact-ids: 16527895738
           path: ${{ runner.temp }}/netverge-artifact
           skip-decompress: true
           digest-mismatch: error
       - name: Verify and install the existing unsigned Windows package
         run: |
           $artifact = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'netverge-artifact') -File -Recurse)
-          if ($artifact.Count -ne 1 -or (Get-FileHash -LiteralPath $artifact[0].FullName).Hash.ToLowerInvariant() -ne '3068164f79379f2e51ef24ad719992a22e687e185d2c18095d6bdace066573f0') {
+          if ($artifact.Count -ne 1 -or (Get-FileHash -LiteralPath $artifact[0].FullName).Hash.ToLowerInvariant() -ne 'd4cefaa6f9a389765fff27b36c6293ecd510dc69cd33c810a5e739bc785507e2') {
             throw 'Unexpected artifact archive'
           }
           $zip = Join-Path $env:RUNNER_TEMP 'netverge-verified.zip'
@@ -39,7 +39,7 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $bundle
           $evidence = Get-Content -LiteralPath (Join-Path $bundle 'BUILD-EVIDENCE.txt')
           $setup = @(Get-ChildItem $bundle -File -Filter '*.exe')
-          if ($setup.Count -ne 1 -or $evidence -notcontains 'source: 1c1ac35756d3dac6d36f008ba579637345a33d20') {
+          if ($setup.Count -ne 1 -or $evidence -notcontains 'source: c306ad81e3ca960cf1d30d7525add862203bea3c') {
             throw 'Unexpected installer or source'
           }
           $hash = (Get-FileHash -LiteralPath $setup[0].FullName).Hash.ToLowerInvariant()
@@ -58,8 +58,20 @@ jobs:
           New-Item -ItemType Directory -Path $profile -Force | Out-Null
           @('enable_system_proxy: false', 'enable_tun_mode: false', 'enable_silent_start: false', 'auto_check_update: false', 'language: en') |
             Set-Content -LiteralPath (Join-Path $profile 'verge.yaml') -Encoding utf8NoBOM
+          $workspace = Join-Path $profile 'profiles/LNativeReviewFixture'
+          New-Item -ItemType Directory -Path $workspace -Force | Out-Null
+          @(
+            'current: LNativeReviewFixture'
+            'items:'
+            '  - uid: LNativeReviewFixture'
+            '    type: local'
+            '    name: Native review fixture'
+            '    file: LNativeReviewFixture/config.yaml'
+          ) | Set-Content -LiteralPath (Join-Path $profile 'profiles.yaml') -Encoding utf8NoBOM
+          @('proxies: []', 'proxy-groups: []', 'rules: []') |
+            Set-Content -LiteralPath (Join-Path $workspace 'config.yaml') -Encoding utf8NoBOM
           "NETVERGE_INSTALLED_EXE=$(Join-Path $install 'clash-verge.exe')" >> $env:GITHUB_ENV
-          Write-Host "Verified and installed package from candidate 1c1ac35; installer SHA256: $hash"
+          Write-Host "Verified and installed package from candidate c306ad8; installer SHA256: $hash"
       - name: Verify the installed app through Windows UI Automation
         shell: powershell
         run: |
@@ -93,24 +105,38 @@ jobs:
             if (!$invoke) { throw 'No unique actionable navigation button inside the installed application' }
             Write-Host 'UIA found the app navigation button through the installed process main window.'
             $invoke.Invoke()
-            $expected = @('Experimental HTTPS inspection and certificates', 'CA certificate', 'Manage certificates', 'Export CA')
-            $deadline = [DateTime]::UtcNow.AddSeconds(25)
+            $paused = 'HTTPS decryption is temporarily unavailable while original routing inheritance is being implemented.'
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            $settledSince = $null
             do {
               $app.Refresh()
               if ($app.HasExited) { throw "Installed app exited after navigation: $($app.ExitCode)" }
               $element = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
               $all = $element.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)
               $names = @($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | ForEach-Object { ($_ -replace '\s+', ' ').Trim() })
-              $observed = @($expected | Where-Object { $names -contains $_ })
-              if ($observed.Count -ge 2) {
-                Write-Host "PASS: installed app UIA can invoke navigation and read destination controls: $($observed -join ', '). No settings changed."
+              $preview = @($names | Where-Object { $_ -match '^Preview subscription$' })
+              if ($preview.Count -gt 0) {
+                Write-Host 'OBSERVED: preview entry is visible; no preview or service action invoked in this availability check.'
                 exit 0
+              }
+              $ready = ($names -contains 'CA certificate') -and (@($names | Where-Object { $_.Contains($paused) }).Count -gt 0)
+              if ($ready) {
+                if ($null -eq $settledSince) { $settledSince = [DateTime]::UtcNow }
+                if (([DateTime]::UtcNow - $settledSince).TotalSeconds -ge 3) {
+                  if (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue) {
+                    throw 'A product service unexpectedly appeared'
+                  }
+                  Write-Host 'BLOCKED: installed app rendered the routing-paused state with no Preview subscription control. No preview, service, or trust action was invoked.'
+                  exit 0
+                }
+              } else {
+                $settledSince = $null
               }
               Start-Sleep -Milliseconds 500
             } while ([DateTime]::UtcNow -lt $deadline)
-            $sample = @($names | Select-Object -Unique -First 25)
-            Write-Host "UIA after invoking navigation (clean synthetic profile): $($sample -join ' | ')"
-            throw 'Navigation invoked, but fewer than two unique destination UIA markers were visible'
+            $sample = @($names | Select-Object -Unique -First 35)
+            Write-Host "UIA controls after navigation (synthetic profile): $($sample -join ' | ')"
+            throw 'Neither the preview entry nor a stable routing-paused state was observed'
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
           }
