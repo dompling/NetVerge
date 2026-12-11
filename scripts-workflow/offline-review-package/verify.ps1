@@ -25,7 +25,8 @@ function Window-Of($App) {
 }
 function Find-Name($Root, [string]$Name, $Pattern = $null) {
   $condition = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, $Name
+    [System.Windows.Automation.AutomationElement]::NameProperty, $Name,
+    [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase
   )
   foreach ($candidate in $Root.FindAll($scope, $condition)) {
     if ($null -eq $Pattern) { return $candidate }
