@@ -1,0 +1,72 @@
+name: NetVerge Windows installed subscription review
+
+on:
+  push:
+    branches: [test/windows-installed-subscription-review]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installed-webview:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48706334022
+          artifact-ids: 16485830520
+          path: ${{ runner.temp }}/netverge-artifact
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify and install the existing unsigned Windows package
+        run: |
+          $artifact = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'netverge-artifact') -File -Recurse)
+          if ($artifact.Count -ne 1 -or (Get-FileHash -LiteralPath $artifact[0].FullName).Hash.ToLowerInvariant() -ne '3068164f79379f2e51ef24ad719992a22e687e185d2c18095d6bdace066573f0') {
+            throw 'Unexpected artifact archive'
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'netverge-verified.zip'
+          Copy-Item -LiteralPath $artifact[0].FullName -Destination $zip
+          $bundle = Join-Path $env:RUNNER_TEMP 'netverge-bundle'
+          Expand-Archive -LiteralPath $zip -DestinationPath $bundle
+          $evidence = Get-Content -LiteralPath (Join-Path $bundle 'BUILD-EVIDENCE.txt')
+          $setup = @(Get-ChildItem $bundle -File -Filter '*.exe')
+          if ($setup.Count -ne 1 -or $evidence -notcontains 'source: 1c1ac35756d3dac6d36f008ba579637345a33d20') {
+            throw 'Unexpected installer or source'
+          }
+          $hash = (Get-FileHash -LiteralPath $setup[0].FullName).Hash.ToLowerInvariant()
+          if ($evidence -notcontains "SHA256: $hash") { throw 'Installer digest mismatch' }
+          $id = 'io.github.clash-verge-rev.clash-verge-rev'
+          $profile = Join-Path $env:APPDATA $id
+          $install = Join-Path $env:RUNNER_TEMP 'netverge-webview-install'
+          if ((Test-Path -LiteralPath $profile) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA $id)) -or
+              (Test-Path -LiteralPath $install) -or ($install -match '\s') -or
+              (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue)) {
+            throw 'This test requires a clean hosted Windows runner'
+          }
+          $installer = Start-Process -FilePath $setup[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru
+          if (!$installer.WaitForExit(180000)) { $installer.Kill(); throw 'Installer timed out' }
+          if ($installer.ExitCode -ne 0) { throw "Installer exited $($installer.ExitCode)" }
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          @('enable_system_proxy: false', 'enable_tun_mode: false', 'enable_silent_start: false', 'auto_check_update: false', 'language: en') |
+            Set-Content -LiteralPath (Join-Path $profile 'verge.yaml') -Encoding utf8NoBOM
+          "NETVERGE_INSTALLED_EXE=$(Join-Path $install 'clash-verge.exe')" >> $env:GITHUB_ENV
+          Write-Host "Verified and installed package from candidate 1c1ac35; installer SHA256: $hash"
+      - name: Click through the installed WebView and restart the app
+        run: |
+          $deps = Join-Path $env:RUNNER_TEMP 'netverge-desktop-playwright'
+          npm install --prefix $deps --no-save --ignore-scripts playwright-core@1.61.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts-workflow/native-subscription-ui/installed-webview.mjs $deps
+          exit $LASTEXITCODE
