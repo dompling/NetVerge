@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { access } from 'node:fs/promises'
+import { get } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import path from 'node:path'
@@ -34,32 +35,42 @@ async function openApp() {
   )
   const { port } = socket.address()
   await new Promise((resolve) => socket.close(resolve))
-  const endpoint = `http://127.0.0.1:${port}`
+  const endpoints = ['127.0.0.1', '[::1]'].map(
+    (host) => `http://${host}:${port}`,
+  )
   const env = {
     ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: path.join(
       process.env.RUNNER_TEMP,
       'netverge-webview-user-data',
     ),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   }
-  const app = spawn(exe, [], { env, stdio: 'ignore' })
+  const app = spawn(exe, [], { cwd: path.dirname(exe), env, stdio: 'ignore' })
   const state = { app }
   app.on('error', (error) => {
     state.error = error
   })
   try {
-    await retry(async () => {
+    const endpoint = await retry(async () => {
       if (state.error) throw state.error
       assert.equal(
         app.exitCode,
         null,
         'Installed app exited before WebView startup',
       )
-      const res = await fetch(`${endpoint}/json/version`, {
-        signal: AbortSignal.timeout(1_000),
-      }).catch(() => null)
-      return res?.ok
+      for (const candidate of endpoints) {
+        const online = await new Promise((resolve) => {
+          const request = get(`${candidate}/json/version`, (response) => {
+            response.resume()
+            resolve(response.statusCode === 200)
+          })
+          request.once('error', () => resolve(false))
+          request.setTimeout(1_000, () => request.destroy())
+        })
+        if (online) return candidate
+      }
+      return false
     }, 'installed WebView2 endpoint')
     state.browser = await chromium.connectOverCDP(endpoint, { timeout: 10_000 })
     const context = state.browser.contexts()[0]
@@ -169,6 +180,24 @@ async function openApp() {
       .click()
     return state
   } catch (error) {
+    if (state.app.pid) {
+      const diagnostics = spawnSync(
+        'pwsh',
+        [
+          '-NoProfile',
+          '-Command',
+          `
+        $app = Get-Process -Id ${state.app.pid} -ErrorAction SilentlyContinue
+        $webviews = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+          Where-Object CommandLine -Match 'netverge-webview')
+        $port = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue)
+        "Runner diagnostic: main-window=$([bool]$app.MainWindowHandle) test-webviews=$($webviews.Count) debug-flag=$([bool]($webviews | Where-Object CommandLine -Match 'remote-debugging-port=${port}')) listeners=$($port.Count)"
+      `,
+        ],
+        { encoding: 'utf8', timeout: 10_000 },
+      )
+      if (diagnostics.stdout) console.error(diagnostics.stdout.trim())
+    }
     await stopApp(state)
     throw error
   }
