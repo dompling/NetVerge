@@ -14,6 +14,10 @@ import { type FormEvent, useState } from 'react'
 
 import { previewMitmModuleSubscription } from '@/services/cmds'
 
+import {
+  readReviewHistory,
+  saveReviewRecord,
+} from './module-subscription-review-history'
 import { errorDetail } from './rewrite-rule-model'
 
 type Preview = Awaited<ReturnType<typeof previewMitmModuleSubscription>>
@@ -85,6 +89,47 @@ function PreviewResult({ preview }: { preview: Preview }) {
   )
 }
 
+function ReviewHistory({
+  records,
+}: {
+  records: ReturnType<typeof readReviewHistory>
+}) {
+  return (
+    <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
+      <Typography variant="subtitle2">Saved review records</Typography>
+      <Typography variant="caption">
+        Historical comparisons only. Saving a record does not approve or apply a
+        revision.
+      </Typography>
+      {records.length === 0 && (
+        <Typography>No saved reviews for this profile.</Typography>
+      )}
+      {records.map((record) => (
+        <Box
+          component="details"
+          key={`${record.manifestSha256}:${record.approvedSha256}`}
+        >
+          <Box component="summary" sx={{ cursor: 'pointer' }}>
+            {record.version ?? 'Version label not saved'} ·{' '}
+            {new Date(record.savedAt).toLocaleString()}
+          </Box>
+          <Stack spacing={0.5} sx={{ pl: 2 }}>
+            <Typography variant="caption">{`Manifest SHA256: ${record.manifestSha256}`}</Typography>
+            <Typography variant="caption">
+              {record.approvedSha256
+                ? `Baseline at review time: ${record.approvedSha256}`
+                : 'No approved baseline at review time.'}
+            </Typography>
+            <Typography variant="caption">
+              {`Added: ${record.added} · Changed: ${record.changed} · Removed: ${record.removed}`}
+            </Typography>
+          </Stack>
+        </Box>
+      ))}
+    </Stack>
+  )
+}
+
 function PreviewDialog({
   profileUid,
   close,
@@ -93,6 +138,31 @@ function PreviewDialog({
   close: () => void
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
+  const [history, setHistory] = useState(() => {
+    try {
+      return {
+        records: readReviewHistory(window.localStorage, profileUid),
+        error: false,
+      }
+    } catch {
+      return { records: [], error: true }
+    }
+  })
+  const saveHistory = () => {
+    if (state.kind !== 'ready') return
+    try {
+      setHistory({
+        records: saveReviewRecord(
+          window.localStorage,
+          profileUid,
+          state.preview,
+        ),
+        error: false,
+      })
+    } catch {
+      setHistory((previous) => ({ ...previous, error: true }))
+    }
+  }
   const { source } = state
   const busy = state.kind === 'loading'
 
@@ -150,8 +220,19 @@ function PreviewDialog({
               <Alert severity="error">{state.message}</Alert>
             )}
             {state.kind === 'ready' && (
-              <PreviewResult preview={state.preview} />
+              <Stack spacing={1} alignItems="flex-start">
+                <PreviewResult preview={state.preview} />
+                <Button type="button" onClick={saveHistory}>
+                  Save review record
+                </Button>
+              </Stack>
             )}
+            {history.error && (
+              <Alert severity="error">
+                Local review history could not be loaded or saved.
+              </Alert>
+            )}
+            <ReviewHistory records={history.records} />
           </Stack>
         </Box>
       </DialogContent>
@@ -184,7 +265,11 @@ export function ModuleSubscriptionPreviewButton({
         Preview subscription
       </Button>
       {open && (
-        <PreviewDialog profileUid={profileUid} close={() => setOpen(false)} />
+        <PreviewDialog
+          key={profileUid}
+          profileUid={profileUid}
+          close={() => setOpen(false)}
+        />
       )}
     </>
   )

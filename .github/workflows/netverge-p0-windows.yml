@@ -2,7 +2,7 @@ name: NetVerge P0 Windows checks
 
 on:
   push:
-    branches: [fix/netverge-p0-windows, integration/netverge-completed-windows]
+    branches: [fix/netverge-p0-windows, integration/netverge-completed-windows, feat/native-subscription-review-history]
 
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
           pnpm format:check
           pnpm lint
           pnpm typecheck
-          for file in src/services/mutate.test.ts src/components/layout/service-migration-dialog.test.ts src/store/store-reads.test.ts; do
+          for file in src/services/mutate.test.ts src/components/layout/service-migration-dialog.test.ts src/store/store-reads.test.ts src/components/mitm/module-subscription-review-history.test.ts; do
             pnpm test "$file"
           done
 
