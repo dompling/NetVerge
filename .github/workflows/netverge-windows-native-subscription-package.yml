@@ -144,7 +144,10 @@ jobs:
             if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No native window observed within 60 seconds' }
             Write-Host 'Verified: NSIS install, ordinary identity gate, and a desktop window with proxy/TUN disabled.'
           } finally {
-            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+            if (!$app.HasExited) {
+              Stop-Process -Id $app.Id -Force
+              if (!$app.WaitForExit(20000)) { throw 'Desktop teardown timed out' }
+            }
           }
 
           $uninstaller = Join-Path $install 'uninstall.exe'
@@ -155,9 +158,16 @@ jobs:
           $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
           if (!$remove.WaitForExit(180000)) { $remove.Kill(); throw 'Uninstaller timed out' }
           if ($remove.ExitCode -ne 0) { throw "Uninstaller exited $($remove.ExitCode)" }
-          if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstaller) -or
-              (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue)) {
-            throw 'App binary, uninstaller, or product service still exists after uninstall'
+          $deadline = [DateTime]::UtcNow.AddSeconds(30)
+          do {
+            $appRemains = Test-Path -LiteralPath $exe
+            $uninstallerRemains = Test-Path -LiteralPath $uninstaller
+            $servicesRemain = @(Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue)
+            if (!$appRemains -and !$uninstallerRemains -and $servicesRemain.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 500
+          } while ([DateTime]::UtcNow -lt $deadline)
+          if ($appRemains -or $uninstallerRemains -or $servicesRemain.Count -ne 0) {
+            throw "Uninstall cleanup incomplete: app=$appRemains uninstaller=$uninstallerRemains services=$($servicesRemain.Name -join ',')"
           }
           if (!(Test-Path -LiteralPath $sentinel -PathType Leaf) -or
               (Get-Content -LiteralPath $sentinel -Raw).TrimEnd() -ne $sentinelText) {
