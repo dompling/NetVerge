@@ -43,14 +43,62 @@ function Click-Name($Root, [string]$Name) {
   $action = Wait-Match { Find-Name $Root $Name $invokePattern } $Name
   $action.Invoke()
 }
-function Navigate-PausedReview($Root) {
-  Click-Name $Root 'MITM'
+function Find-MitMWindow($App) {
+  $buttonType = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $navName = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, 'MITM',
+    [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase
+  )
+  $navFilter = [System.Windows.Automation.AndCondition]::new($navName, $buttonType)
+  $owned = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $App.Id
+  )
+  $deadline = [DateTime]::UtcNow.AddSeconds(55)
+  $ownedWindows = 0
+  $navMatches = 0
+  $staleReads = 0
+  do {
+    try {
+      $main = Window-Of $App
+      $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+      $windows = $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $owned)
+      $ownedWindows = [Math]::Max($ownedWindows, $windows.Count)
+      foreach ($window in (@($main) + @($windows))) {
+        if (!$window -or $window.Current.ProcessId -ne $App.Id -or $window.Current.IsOffscreen) { continue }
+        $buttons = $window.FindAll($scope, $navFilter)
+        $navMatches = [Math]::Max($navMatches, $buttons.Count)
+        if ($buttons.Count -eq 1 -and $buttons.Item(0).Current.IsEnabled) {
+          $provider = $null
+          if ($buttons.Item(0).TryGetCurrentPattern($invokePattern, [ref]$provider)) {
+            $provider.Invoke()
+            Write-Host "Opened MITM navigation in the installed process ($($App.Id))."
+            return $window
+          }
+        }
+      }
+    } catch [System.Windows.Automation.ElementNotAvailableException] {
+      $staleReads++
+    }
+    Start-Sleep -Milliseconds 500
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw "MITM navigation not actionable within 55s (PID=$($App.Id), own windows=$ownedWindows, matching buttons=$navMatches, stale reads=$staleReads)"
+}
+
+function Navigate-PausedReview($App) {
+  $Root = Find-MitMWindow $App
   $null = Wait-Match {
-    Find-Name $Root 'HTTPS decryption is temporarily unavailable while original routing inheritance is being implemented.'
+    foreach ($element in $Root.FindAll($scope, $always)) {
+      $name = ([string]$element.Current.Name -replace '\s+', ' ').Trim()
+      if ($name.Contains('HTTPS decryption is temporarily unavailable while original routing inheritance is being implemented.')) { return $true }
+    }
   } 'routing paused banner'
   if (Find-Name $Root 'Profile Modules') { throw 'Module management must stay hidden while paused' }
   Click-Name $Root 'Preview subscription'
   $null = Wait-Match { Find-Name $Root 'Module subscription preview' } 'preview dialog'
+  return $Root
 }
 
 function Check-SavedReview($Root) {
@@ -69,8 +117,7 @@ if ($ManifestUrl -notmatch '^https://raw\.githubusercontent\.com/dompling/NetVer
 $app = $null
 try {
   $app = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
-  $root = Wait-Match { Window-Of $app } 'installed window'
-  Navigate-PausedReview $root
+  $root = Navigate-PausedReview $app
   $null = Wait-Match { Find-Name $root 'No saved reviews for this profile.' } 'empty history'
   $provider = Wait-Match { Find-Name $root 'HTTPS manifest URL' $valuePattern } 'manifest text input'
   $provider.SetValue($ManifestUrl)
@@ -86,8 +133,7 @@ try {
   if (!$app.WaitForExit(20000)) { throw 'First process did not exit' }
 
   $app = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
-  $root = Wait-Match { Window-Of $app } 'reopened installed window'
-  Navigate-PausedReview $root
+  $root = Navigate-PausedReview $app
   Check-SavedReview $root
   if (Find-Name $root 'Save review record') { throw 'A new preview was loaded after reopening' }
   if (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue) {
