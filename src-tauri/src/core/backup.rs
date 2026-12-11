@@ -268,6 +268,35 @@ fn parse_webdav_list(xml: &str) -> Result<Vec<ListEntity>, reqwest_dav::Error> {
     multi_status.responses.into_iter().map(ListEntity::try_from).collect()
 }
 
+#[cfg(windows)]
+fn read_windows_profile_for_backup(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::{
+        io::Read as _,
+        os::windows::fs::{MetadataExt as _, OpenOptionsExt as _},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT};
+
+    let is_plain_file = |metadata: &std::fs::Metadata| {
+        metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    };
+
+    if !is_plain_file(&std::fs::symlink_metadata(path)?) {
+        return Ok(None);
+    }
+
+    // Verify and read the same handle without following a replaced final path component.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if !is_plain_file(&file.metadata()?) {
+        return Ok(None);
+    }
+    let mut content = Vec::new();
+    file.read_to_end(&mut content)?;
+    Ok(Some(content))
+}
+
 pub async fn create_backup() -> Result<(String, PathBuf), Error> {
     let now = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     let zip_file_name: String = format!("{OS}-backup-{now}.zip").into();
@@ -282,16 +311,30 @@ pub async fn create_backup() -> Result<(String, PathBuf), Error> {
     if let Ok(mut entries) = fs::read_dir(dirs::app_profiles_dir()?).await {
         while let Some(entry) = entries.next_entry().await? {
             let path = entry.path();
-            if path.is_file() {
-                let file_name_os = entry.file_name();
-                let file_name = file_name_os
-                    .to_str()
-                    .ok_or_else(|| anyhow::Error::msg("Invalid file name encoding"))?;
-                let backup_path = format!("profiles/{}", file_name);
-                zip.start_file(backup_path, options)?;
-                let file_content = fs::read(&path).await?;
-                zip.write_all(&file_content)?;
-            }
+            #[cfg(windows)]
+            let file_content = {
+                let Some(content) =
+                    AsyncHandler::spawn_blocking(move || read_windows_profile_for_backup(&path)).await??
+                else {
+                    continue;
+                };
+                content
+            };
+            #[cfg(not(windows))]
+            let file_content = {
+                if !path.is_file() {
+                    continue;
+                }
+                fs::read(&path).await?
+            };
+
+            let file_name_os = entry.file_name();
+            let file_name = file_name_os
+                .to_str()
+                .ok_or_else(|| anyhow::Error::msg("Invalid file name encoding"))?;
+            let backup_path = format!("profiles/{}", file_name);
+            zip.start_file(backup_path, options)?;
+            zip.write_all(&file_content)?;
         }
     }
     zip.start_file(dirs::CLASH_CONFIG, options)?;
@@ -317,4 +360,39 @@ pub async fn create_backup() -> Result<(String, PathBuf), Error> {
     zip.write_all(fs::read(dirs::profiles_path()?).await?.as_slice())?;
     zip.finish()?;
     Ok((zip_file_name, zip_path))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::read_windows_profile_for_backup;
+    use std::{fs, io, os::windows::fs::symlink_file, path::PathBuf};
+
+    #[test]
+    fn backup_reads_regular_profile_but_skips_file_link() -> io::Result<()> {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let directory = std::env::temp_dir().join(format!("netverge-backup-{}", std::process::id()));
+        fs::create_dir(&directory)?;
+        let fixture = Fixture(directory);
+        let profiles = fixture.0.join("profiles");
+        fs::create_dir(&profiles)?;
+        let regular = profiles.join("plain.yaml");
+        let linked = profiles.join("linked.yaml");
+        let outside = fixture.0.join("outside.yaml");
+        fs::write(&regular, b"fixture profile")?;
+        fs::write(&outside, b"outside fixture")?;
+        symlink_file(&outside, &linked)?;
+
+        assert_eq!(
+            read_windows_profile_for_backup(&regular)?.as_deref(),
+            Some(b"fixture profile".as_slice())
+        );
+        assert_eq!(read_windows_profile_for_backup(&linked)?, None);
+        Ok(())
+    }
 }
