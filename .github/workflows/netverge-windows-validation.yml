@@ -1,0 +1,96 @@
+name: NetVerge Windows validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HUSKY: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  # The IPC generator checks the tracked file byte for byte.
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  windows:
+    name: Windows x64 / ${{ matrix.suite }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [frontend, ipc, backup]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.suite != 'frontend'
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+
+      - uses: pnpm/action-setup@v6
+        if: matrix.suite != 'backup'
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v7
+        if: matrix.suite != 'backup'
+        with:
+          node-version: '26.13.1'
+
+      - name: Install locked frontend dependencies
+        if: matrix.suite != 'backup'
+        run: pnpm install --frozen-lockfile
+
+      - name: Check frontend format, lint, types and targeted tests
+        if: matrix.suite == 'frontend'
+        run: |
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+          pnpm test src/services/mutate.test.ts src/components/layout/service-migration-dialog.test.ts src/store/store-reads.test.ts
+
+      - name: Supply inert build inputs
+        if: matrix.suite != 'frontend'
+        run: |
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+
+      - name: Compare generated IPC with the checked-out revision
+        if: matrix.suite == 'ipc'
+        run: |
+          pnpm gen:contract --check
+          git diff --exit-code "$GITHUB_SHA" -- src/services/bindings.ts
+
+      - name: Check Rust formatting
+        if: matrix.suite == 'backup'
+        run: cargo fmt --all --check
+
+      - name: Verify the Windows profile backup regression ran and passed
+        if: matrix.suite == 'backup'
+        run: |
+          set -o pipefail
+          test_name=core::backup::tests::backup_reads_regular_profile_but_skips_file_link
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy -- \
+            --exact --color never --format pretty "$test_name" | tr -d '\r' | tee "$log"
+          grep -Fxq "test $test_name ... ok" "$log"
