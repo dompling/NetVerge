@@ -14,7 +14,7 @@ concurrency:
 env:
   HUSKY: '0'
   NODE_OPTIONS: '--max-old-space-size=4096'
-  NETVERGE_SOURCE: c306ad81e3ca960cf1d30d7525add862203bea3c
+  NETVERGE_SOURCE: a092f16e315eda538c9482d826d748234e582c41
 
 jobs:
   windows-x64-installer:
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: c306ad81e3ca960cf1d30d7525add862203bea3c
+          ref: a092f16e315eda538c9482d826d748234e582c41
           persist-credentials: false
 
       - name: Verify the reviewed source and clean runner
@@ -62,6 +62,16 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check frontend types
+        run: pnpm typecheck
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: acceptance-harness
+          sparse-checkout: scripts-workflow/installed-subscription-review
 
       - name: Prepare the ordinary Windows bundle inputs
         run: |
@@ -130,7 +140,21 @@ jobs:
             'enable_tun_mode: false'
             'enable_silent_start: false'
             'auto_check_update: false'
+            'language: en'
           ) | Set-Content -LiteralPath $profile -Encoding utf8NoBOM
+
+          $workspace = Join-Path $appData 'profiles/LNativeReviewFixture'
+          New-Item -ItemType Directory -Path $workspace -Force | Out-Null
+          @(
+            'current: LNativeReviewFixture'
+            'items:'
+            '  - uid: LNativeReviewFixture'
+            '    type: local'
+            '    name: Native review fixture'
+            '    file: LNativeReviewFixture/config.yaml'
+          ) | Set-Content -LiteralPath (Join-Path $appData 'profiles.yaml') -Encoding utf8NoBOM
+          @('proxies: []', 'proxy-groups: []', 'rules: []') |
+            Set-Content -LiteralPath (Join-Path $workspace 'config.yaml') -Encoding utf8NoBOM
 
           $app = Start-Process -FilePath $exe -PassThru
           try {
@@ -149,6 +173,11 @@ jobs:
               if (!$app.WaitForExit(20000)) { throw 'Desktop teardown timed out' }
             }
           }
+
+          $verify = Join-Path $PWD 'acceptance-harness/scripts-workflow/installed-subscription-review/verify.ps1'
+          $manifest = "https://raw.githubusercontent.com/dompling/NetVerge/$env:GITHUB_SHA/scripts-workflow/installed-subscription-review/manifest.yaml"
+          powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe -ManifestUrl $manifest
+          if ($LASTEXITCODE -ne 0) { throw "Installed read-only review acceptance failed ($LASTEXITCODE)" }
 
           $uninstaller = Join-Path $install 'uninstall.exe'
           if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller missing' }
@@ -173,7 +202,7 @@ jobs:
               (Get-Content -LiteralPath $sentinel -Raw).TrimEnd() -ne $sentinelText) {
             throw 'Uninstall did not preserve synthetic local app data'
           }
-          Write-Host 'PASS: uninstall removed binaries/service and preserved synthetic local app data'
+          Write-Host 'PASS: binaries absent after uninstall, no named services present, and synthetic local data preserved'
 
           $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'netverge-unsigned-test-artifact')
           Copy-Item -LiteralPath $artifact[0].FullName -Destination $out.FullName
@@ -183,7 +212,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: netverge-windows-x64-unsigned-native-subscription-c306ad8
+          name: netverge-windows-x64-unsigned-native-subscription-a092f16
           path: ${{ runner.temp }}/netverge-unsigned-test-artifact/
           if-no-files-found: error
           retention-days: 5

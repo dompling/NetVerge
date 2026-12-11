@@ -1,0 +1,5 @@
+kind: netverge-module
+schema: 1
+id: com.example.netverge.acceptance
+name: NetVerge Acceptance Fixture
+version: '1.0.0'
