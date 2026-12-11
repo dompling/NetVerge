@@ -1,4 +1,4 @@
-name: NetVerge Windows installed subscription review
+name: NetVerge Windows native UI preflight
 
 on:
   push:
@@ -9,9 +9,9 @@ permissions:
   actions: read
 
 jobs:
-  installed-webview:
+  native-uia:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     defaults:
       run:
         shell: pwsh
@@ -19,9 +19,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26.13.1'
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
@@ -63,10 +60,53 @@ jobs:
             Set-Content -LiteralPath (Join-Path $profile 'verge.yaml') -Encoding utf8NoBOM
           "NETVERGE_INSTALLED_EXE=$(Join-Path $install 'clash-verge.exe')" >> $env:GITHUB_ENV
           Write-Host "Verified and installed package from candidate 1c1ac35; installer SHA256: $hash"
-      - name: Click through the installed WebView and restart the app
+      - name: Verify the installed app through Windows UI Automation
+        shell: powershell
         run: |
-          $deps = Join-Path $env:RUNNER_TEMP 'netverge-desktop-playwright'
-          npm install --prefix $deps --no-save --ignore-scripts playwright-core@1.61.1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts-workflow/native-subscription-ui/installed-webview.mjs $deps
-          exit $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a clean hosted runner only' }
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $descendants = [System.Windows.Automation.TreeScope]::Descendants
+          $app = Start-Process -FilePath $env:NETVERGE_INSTALLED_EXE -WorkingDirectory (Split-Path -Parent $env:NETVERGE_INSTALLED_EXE) -PassThru
+          try {
+            $navName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'MITM')
+            $buttonType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+            $navFilter = [System.Windows.Automation.AndCondition]::new($navName, $buttonType)
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            $element = $null
+            $invoke = $null
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Installed app exited: $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+                $element = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                if ($element) {
+                  $matches = $element.FindAll($descendants, $navFilter)
+                  if ($matches.Count -eq 1 -and $matches.Item(0).Current.IsEnabled) {
+                    if ($matches.Item(0).TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) { break }
+                  }
+                }
+              }
+              Start-Sleep -Milliseconds 500
+            } while ([DateTime]::UtcNow -lt $deadline)
+            if (!$element) { throw 'No accessible main window for the installed process' }
+            if (!$invoke) { throw 'No unique actionable navigation button inside the installed application' }
+            Write-Host 'UIA found the app navigation button through the installed process main window.'
+            $invoke.Invoke()
+            $pageMarker = [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty,
+              'Experimental HTTPS inspection and certificates')
+            $refreshName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Refresh')
+            $refreshFilter = [System.Windows.Automation.AndCondition]::new($refreshName, $buttonType)
+            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            do {
+              if ($element.FindFirst($descendants, $pageMarker) -and $element.FindFirst($descendants, $refreshFilter)) {
+                Write-Host 'PASS: installed app UIA can invoke navigation and read the destination page and its Refresh button. No settings changed.'
+                exit 0
+              }
+              Start-Sleep -Milliseconds 400
+            } while ([DateTime]::UtcNow -lt $deadline)
+            throw 'Navigation invoked, but destination UIA markers were missing'
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
