@@ -101,6 +101,40 @@ function Navigate-PausedReview($App) {
   return $Root
 }
 
+function Wait-SyntheticPreview($Root) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(25)
+  $sawBusy = $false
+  $sawFixture = $false
+  $sawEmptyDiff = $false
+  $sawSave = $false
+  do {
+    $save = Find-Name $Root 'Save review record' $invokePattern
+    $sawSave = $sawSave -or ($null -ne $save)
+    $names = @($Root.FindAll($scope, $always) | ForEach-Object {
+      ([string]$_.Current.Name -replace '\s+', ' ').Trim()
+    })
+    foreach ($name in $names) {
+      if ($name -match 'NetVerge Acceptance Fixture\s*\(1\.0\.0\)') { $sawFixture = $true }
+      if ($name -like '*No rule or script definition changes.*') { $sawEmptyDiff = $true }
+      if ($name -match '^Fetching(?:\u2026|\.{3})?$') { $sawBusy = $true }
+      if ($name -match 'Subscription source returned HTTP ([0-9]{3})') { throw "App reported fixture HTTP status $($Matches[1])" }
+      if ($name -match 'Cannot resolve subscription source') { throw 'App reported DNS resolution failure' }
+      if ($name -match 'Cannot fetch subscription manifest over HTTPS') { throw 'App reported HTTPS fetch failure' }
+      if ($name -match 'Subscription preview timed out') { throw 'App reported a fetch timeout' }
+      if ($name -match 'active profile changed|active profile workspace|no active profile') { throw 'App reported that the synthetic profile workspace was not active' }
+      if ($name -match 'Subscription source must resolve only to public addresses|Subscription manifest must use identity encoding') {
+        throw 'App rejected the synthetic fixture under its existing source policy'
+      }
+    }
+    if ($save -and $sawFixture -and $sawEmptyDiff) {
+      Write-Host 'Verified synthetic manifest name, version, and empty diff in the installed app.'
+      return
+    }
+    Start-Sleep -Milliseconds 300
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw "Synthetic preview not confirmed (fetching=$sawBusy, fixture title=$sawFixture, empty diff=$sawEmptyDiff, save actionable=$sawSave)"
+}
+
 function Check-SavedReview($Root) {
   $null = Wait-Match {
     foreach ($row in $Root.FindAll($scope, $always)) {
@@ -114,6 +148,16 @@ if ($ManifestUrl -notmatch '^https://raw\.githubusercontent\.com/dompling/NetVer
   throw 'Use only the pinned metadata fixture in this repository'
 }
 
+$response = Invoke-WebRequest -Uri $ManifestUrl -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 15
+$expected = @('kind: netverge-module', 'schema: 1', 'id: com.example.netverge.acceptance', 'name: NetVerge Acceptance Fixture', "version: '1.0.0'") -join "`n"
+$body = $response.Content
+if ($body -is [byte[]]) { $body = [System.Text.Encoding]::UTF8.GetString($body) }
+$fixture = ([string]$body -replace "`r`n", "`n").TrimEnd()
+if ($response.StatusCode -ne 200 -or $fixture -cne $expected) {
+  throw 'Pinned test fixture did not return the expected metadata-only manifest'
+}
+Write-Host 'Verified the pinned metadata-only test fixture independently of the app.'
+
 $app = $null
 try {
   $app = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
@@ -121,9 +165,13 @@ try {
   $null = Wait-Match { Find-Name $root 'No saved reviews for this profile.' } 'empty history'
   $provider = Wait-Match { Find-Name $root 'HTTPS manifest URL' $valuePattern } 'manifest text input'
   $provider.SetValue($ManifestUrl)
+  $null = Wait-Match {
+    $field = Find-Name $root 'HTTPS manifest URL' $valuePattern
+    if ($field -and $field.Current.Value -ceq $ManifestUrl) { return $true }
+  } 'pinned fixture URL reflected in the input'
   Click-Name $root 'Fetch preview'
-  $null = Wait-Match { Find-Name $root 'NetVerge Acceptance Fixture (1.0.0)' } 'synthetic manifest preview'
-  $null = Wait-Match { Find-Name $root 'No rule or script definition changes.' } 'empty manifest diff'
+  Write-Host 'Submitted the pinned metadata-only fixture in the installed app.'
+  Wait-SyntheticPreview $root
   Click-Name $root 'Save review record'
   Check-SavedReview $root
   Click-Name $root 'Close preview'
