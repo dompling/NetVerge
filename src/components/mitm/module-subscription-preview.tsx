@@ -220,7 +220,7 @@ function PreviewDialog({
               <Alert severity="error">{state.message}</Alert>
             )}
             {state.kind === 'ready' && (
-              <Stack spacing={1} alignItems="flex-start">
+              <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
                 <PreviewResult preview={state.preview} />
                 <Button type="button" onClick={saveHistory}>
                   Save review record
