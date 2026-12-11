@@ -436,7 +436,9 @@ mod tests {
 
         let mut archive = zip::ZipArchive::new(fs::File::open(archive_path)?)?;
         let mut content = Vec::new();
-        archive.by_name("profiles/nested/plain.yaml")?.read_to_end(&mut content)?;
+        archive
+            .by_name("profiles/nested/plain.yaml")?
+            .read_to_end(&mut content)?;
         assert_eq!(content.as_slice(), b"nested profile");
         Ok(())
     }
