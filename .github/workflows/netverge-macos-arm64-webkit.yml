@@ -1,0 +1,80 @@
+name: NetVerge macOS arm64 offline WebKit component smoke
+
+on:
+  push:
+    branches: [test/macos-arm64-desktop]
+    paths:
+      - '.github/workflows/netverge-macos-arm64-webkit.yml'
+      - 'scripts-workflow/macos-review-smoke/**'
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      HUSKY: '0'
+      NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 9589269114b7f7d498b917048aabc703ce416fcc
+          persist-credentials: false
+          path: product
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: fixture
+          sparse-checkout: scripts-workflow/macos-review-smoke
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+          run_install: false
+      - name: Bundle only the pinned review component and test entry
+        working-directory: product
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$(git -C ../fixture rev-parse HEAD)" = "$GITHUB_SHA"
+          pnpm install --frozen-lockfile
+          cp -R ../fixture/scripts-workflow/macos-review-smoke .mac-smoke
+          node .mac-smoke/build.mjs
+          git diff --exit-code HEAD -- src src-tauri
+      - name: Exercise local review controls inside an isolated AppKit window
+        working-directory: product
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NVQA_ID="org.netverge.ci.review.r$GITHUB_RUN_ID.a$GITHUB_RUN_ATTEMPT"
+          bundle="$(mktemp -d "$RUNNER_TEMP/review.XXXXXXXX")/ReviewQA.app/Contents"
+          mkdir -p "$bundle/MacOS"
+          cat > "$bundle/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>$NVQA_ID</string>
+          <key>CFBundleExecutable</key><string>ReviewQA</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleName</key><string>ReviewQA</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>LSUIElement</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint "$bundle/Info.plist"
+          swiftc -swift-version 5 -framework AppKit -framework WebKit .mac-smoke/main.swift -o "$bundle/MacOS/ReviewQA"
+          test "$(lipo -archs "$bundle/MacOS/ReviewQA")" = arm64
+          "$bundle/MacOS/ReviewQA" "$PWD/.mac-smoke/out/index.html" | tee "$RUNNER_TEMP/review-smoke.log"
+          grep -F "PASS: visible AppKit window; trusted WebKit clicks=4, expanded=1, collapsed=1, closed=1, IPC=0, history unchanged" "$RUNNER_TEMP/review-smoke.log"
