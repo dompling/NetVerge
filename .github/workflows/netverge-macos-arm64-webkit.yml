@@ -16,14 +16,14 @@ jobs:
     timeout-minutes: 10
     env:
       HUSKY: '0'
-      NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+      NETVERGE_SOURCE: 297239e2c4dcae2ef59da35b6767efb7d97385be
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+          ref: 297239e2c4dcae2ef59da35b6767efb7d97385be
           persist-credentials: false
           path: product
       - uses: actions/checkout@v7
