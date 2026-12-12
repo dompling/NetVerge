@@ -232,6 +232,51 @@ async function test() {
   assert(calls === priorCalls, 'refresh issued a preview request')
   output('PASS: both open dialogs refresh the active profile only on relevant local storage events')
 
+  const frame = document.createElement('iframe')
+  frame.hidden = true
+  frame.srcdoc = '<!doctype html><title>Second same-origin document</title>'
+  await new Promise<void>((resolve) => {
+    frame.addEventListener('load', () => resolve(), { once: true })
+    document.body.append(frame)
+  })
+  try {
+    const secondDocument = frame.contentWindow!
+    const external = secondDocument.localStorage
+    for (const button of ['Review history', 'Preview subscription']) {
+      window.localStorage.setItem(key, previous)
+      await open(button)
+      await waitFor(() => contains('1.0.0') && !contains('2.0.0'), button + ' initial version')
+      let deliveries = 0
+      const received = (event: StorageEvent) => {
+        if (event.isTrusted && event.key === key && event.newValue === updated &&
+            event.storageArea === window.localStorage) deliveries++
+      }
+      window.addEventListener('storage', received)
+      try {
+        const originalSet = Storage.prototype.setItem
+        let extraWrites = 0
+        Storage.prototype.setItem = function (name: string, value: string) {
+          if (name === key) extraWrites++
+          return originalSet.call(this, name, value)
+        }
+        try {
+          external.setItem(key, updated)
+          await waitFor(() => deliveries === 1 && contains('2.0.0'), button + ' browser-delivered update')
+          assert(!contains('1.0.0') && !contains('9.9.9'), 'old or foreign version still visible')
+          assert(window.localStorage.getItem(key) === updated && extraWrites === 0, 'receiving document wrote to history')
+        } finally {
+          Storage.prototype.setItem = originalSet
+        }
+      } finally {
+        window.removeEventListener('storage', received)
+      }
+    }
+    assert(calls === priorCalls, 'browser storage event issued a preview request')
+    output('PASS: a second same-origin document triggers trusted browser updates in both dialogs without writes or preview requests')
+  } finally {
+    frame.remove()
+  }
+
   document.body.dataset.done = 'passed'
 }
 
