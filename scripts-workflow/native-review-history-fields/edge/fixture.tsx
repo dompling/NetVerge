@@ -202,6 +202,36 @@ async function test() {
   assert(calls === priorCalls && !contains(saved), 'history reopened with a request or stale toast')
   output('PASS: only a successful manual save confirms locally, deduplicates and reopens without approval')
 
+  const fixtureRow = JSON.parse(previous)[0]
+  const updated = JSON.stringify([
+    { ...fixtureRow, version: '2.0.0' },
+    { ...fixtureRow, version: '9.9.9', profileUid: 'profile-b' },
+  ])
+  const signal = (name: string | null, area: Storage = window.localStorage) =>
+    flushSync(() => window.dispatchEvent(new StorageEvent('storage', {
+      key: name,
+      storageArea: area,
+    })))
+  for (const button of ['Review history', 'Preview subscription']) {
+    window.localStorage.setItem(key, previous)
+    await open(button)
+    await waitFor(() => contains('1.0.0'), button + ' existing history')
+    window.localStorage.setItem(key, updated)
+    signal('unrelated-key')
+    signal(key, window.sessionStorage)
+    assert(contains('1.0.0') && !contains('2.0.0'), 'an unrelated event refreshed history')
+    signal(key)
+    await waitFor(() => contains('2.0.0'), button + ' refreshed history')
+    assert(!contains('1.0.0') && !contains('9.9.9'), 'old history or foreign record remained visible')
+    assert(window.localStorage.getItem(key) === updated, 'refresh modified storage')
+    window.localStorage.removeItem(key)
+    signal(null)
+    await waitFor(() => contains(empty), button + ' cleared history refreshed')
+    assert(!contains(unreadable), 'removed history showed a read error')
+  }
+  assert(calls === priorCalls, 'refresh issued a preview request')
+  output('PASS: both open dialogs refresh the active profile only on relevant local storage events')
+
   document.body.dataset.done = 'passed'
 }
 
