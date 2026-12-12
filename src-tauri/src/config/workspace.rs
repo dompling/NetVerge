@@ -603,10 +603,12 @@ mod read_tests {
         let fixture = Fixture::new()?;
         fixture.write("Lother/config.yaml")?;
         let result = read_profile_mapping(&fixture.0, "Lactive", "Lother/config.yaml").await;
-        let error = result.expect_err("must not read another profile's workspace");
+        let Err(error) = result else {
+            anyhow::bail!("must not read another profile's workspace");
+        };
         assert_eq!(
             error.to_string(),
-            "profile workspace file does not match the active profile"
+            r#"profile workspace file "Lother/config.yaml" does not match owner UID "Lactive""#
         );
         assert!(!fixture.0.join("Lactive").exists());
         Ok(())
