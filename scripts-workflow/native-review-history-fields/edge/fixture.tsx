@@ -366,6 +366,12 @@ async function test() {
   assert(calls === beforeLabels && window.localStorage.getItem(key) === labelStorage, 'reading labels wrote or requested data')
   output('PASS: same-version same-second collapsed labels distinguish colliding baselines and no baseline')
 
+  await open('Review history')
+  await waitFor(() => comparisonDetails().length === labelRows.length, 'keyboard review ready')
+  document.body.dataset.keyboard = 'ready'
+  await waitFor(() => document.body.dataset.keyboard === 'verified', 'real keyboard input verified')
+  assert(calls === beforeLabels && window.localStorage.getItem(key) === labelStorage, 'keyboard review wrote or requested data')
+  output('PASS: Tab reaches a labeled comparison and Enter and Space toggle it without losing focus')
   document.body.dataset.done = 'passed'
 }
 

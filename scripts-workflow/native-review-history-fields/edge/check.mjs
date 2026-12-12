@@ -55,7 +55,7 @@ try {
     socket.addEventListener('error', reject, { once: true })
   })
   let id = 0
-  const evaluate = (expression) => new Promise((resolve, reject) => {
+  const request = (method, params) => new Promise((resolve, reject) => {
     const requestId = ++id
     const deadline = setTimeout(() => reject(new Error('Browser evaluation timed out')), 5000)
     const handle = (event) => {
@@ -66,23 +66,50 @@ try {
       if (reply.error || reply.result.exceptionDetails) {
         reject(new Error(JSON.stringify(reply.error || reply.result.exceptionDetails)))
       } else {
-        resolve(reply.result.result.value)
+        resolve(reply.result.result?.value)
       }
     }
     socket.addEventListener('message', handle)
-    socket.send(JSON.stringify({ id: requestId, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }))
+    socket.send(JSON.stringify({ id: requestId, method, params }))
   })
+  const evaluate = (expression) => request('Runtime.evaluate', { expression, returnByValue: true })
+  const key = async (name, code, virtualKey) => {
+    const params = { key: name, code, windowsVirtualKeyCode: virtualKey }
+    await request('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params })
+    await request('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
+  }
+  const focusedSummary = 'document.activeElement?.matches("[role=dialog] details > summary")'
+  const openSummary = focusedSummary + ' && document.activeElement.parentElement.open'
+  async function verifyKeyboard() {
+    let reached = false
+    for (let index = 0; index < 10 && !reached; index++) {
+      await key('Tab', 'Tab', 9)
+      reached = await evaluate(focusedSummary)
+    }
+    if (!reached || await evaluate(openSummary)) throw new Error('Tab did not reach a collapsed summary')
+    const label = await evaluate('document.activeElement.textContent')
+    if (!label.includes('Baseline:')) throw new Error('Focused summary does not identify a baseline')
+    await key('Enter', 'Enter', 13)
+    if (!await evaluate(openSummary)) throw new Error('Enter did not expand the focused summary')
+    await key(' ', 'Space', 32)
+    if (!await evaluate(focusedSummary) || await evaluate(openSummary)) {
+      throw new Error('Space did not collapse the history while keeping focus')
+    }
+    if (await evaluate('document.activeElement.textContent') !== label) throw new Error('Keyboard interaction moved focus')
+    await evaluate('document.body.dataset.keyboard = "verified"')
+  }
   for (let i = 0; i < 240; i++) {
-    const state = await evaluate('({ done: document.body?.dataset.done, results: document.body?.dataset.results })')
+    const state = await evaluate('({ done: document.body?.dataset.done, results: document.body?.dataset.results, keyboard: document.body?.dataset.keyboard })')
     if (state.done) {
       const lines = JSON.parse(state.results)
       for (const line of lines) console.log(line)
-      if (state.done !== 'passed' || lines.length !== 11 || !lines.every((line) => line.startsWith('PASS: '))) {
+      if (state.done !== 'passed' || lines.length !== 12 || !lines.every((line) => line.startsWith('PASS: '))) {
         throw new Error('Review history UI acceptance failed')
       }
       process.exitCode = 0
       break
     }
+    if (state.keyboard === 'ready') await verifyKeyboard()
     if (i === 239) throw new Error('Review history fixture never reported completion: ' + JSON.stringify(state))
     await sleep(250)
   }
