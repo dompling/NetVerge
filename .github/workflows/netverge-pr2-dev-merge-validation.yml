@@ -1,0 +1,82 @@
+name: NetVerge PR 2 dev merge preflight
+on:
+  push:
+    branches: [test/pr2-dev-merge-validation]
+    paths: ['.github/workflows/netverge-pr2-dev-merge-validation.yml']
+permissions:
+  contents: read
+env:
+  HUSKY: '0'
+  NETVERGE_SOURCE: abb79f2ff208dfd248912075c6164fad33b29692
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: abb79f2ff208dfd248912075c6164fad33b29692
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Check exact source, i18n, format, lint and types
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          pnpm install --frozen-lockfile
+          pnpm i18n:types
+          git diff --exit-code HEAD -- src/types/generated
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+      - name: Run frontend tests, Knip and architecture gates
+        run: |
+          pnpm test
+          pnpm knip:check
+          node scripts/check-architecture.mjs listen emit invoke
+  contract:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: abb79f2ff208dfd248912075c6164fad33b29692
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: netverge-pr2-contract-only
+          cache-workspace-crates: false
+      - name: Install contract build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxslt1.1 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Generate the contract using inert sidecars
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          pnpm install --frozen-lockfile
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-unknown-linux-gnu"
+          done
+          pnpm gen:contract
+          printf 'Generated IPC blob: %s\n' "$(git hash-object --no-filters -- src/services/bindings.ts)"
+          git --no-pager diff --no-ext-diff -- src/services/bindings.ts
+          pnpm gen:contract --check
