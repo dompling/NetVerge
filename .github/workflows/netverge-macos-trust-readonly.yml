@@ -1,0 +1,74 @@
+name: NetVerge macOS native read-only trust assessment
+on:
+  push:
+    branches: [test/macos-arm64-desktop]
+    paths:
+      - .github/workflows/netverge-macos-trust-readonly.yml
+      - scripts-workflow/macos-trust-readonly/**
+permissions:
+  contents: read
+jobs:
+  trust-readonly:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    env:
+      NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+      TARGET: x86_64-apple-darwin
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+          sparse-checkout: scripts-workflow/macos-trust-readonly
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          targets: x86_64-apple-darwin
+      - name: Verify host and pinned source then append only the isolated test module
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          sw_vers
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$(git -C ../harness rev-parse HEAD)" = "$GITHUB_SHA"
+          src=src-tauri/src/core/mitm/trust.rs
+          test "$(git hash-object "$src")" = 113c1676db49ae6117f15ea2ebc6ef2513fbe2a9
+          test "$(git hash-object src-tauri/src/core/mitm/test-ca.der.b64)" = ea17022fe81e757c05291eaeeeda53aaef4d3613
+          test "$(git hash-object src-tauri/src/core/mitm.rs)" = f9c51e08459320b86f689602b5e26f621d01f527
+          test "$(git hash-object Cargo.lock)" = 1df28fde04d07bf5b8097366ef0a879284dca850
+          grep -Fq 'trust.set_network_fetch_allowed(false)?;' "$src"
+          cat ../harness/scripts-workflow/macos-trust-readonly/check.rs >> "$src"
+          exact=$({ git show "HEAD:$src"; cat ../harness/scripts-workflow/macos-trust-readonly/check.rs; } | git hash-object --stdin)
+          test "$(git hash-object "$src")" = "$exact"
+          test "$(git diff --name-only)" = "$src"
+          printf 'PASS: original native trust module intact; source=%s\n' "$NETVERGE_SOURCE"
+      - name: Type-check the full source and injected read-only unit test
+        run: cargo check --locked --target "$TARGET" -p clash-verge --lib --tests --features clippy
+      - name: Assess public-only fixtures and OS root offline without launching the desktop
+        run: |
+          set -euo pipefail
+          case_name=core::mitm::trust::macos_readonly_acceptance::native_basic_x509_and_domain_membership
+          log="$RUNNER_TEMP/native-trust.log"
+          cargo test --locked --offline --target "$TARGET" -p clash-verge --lib --features clippy "$case_name" -- --exact --show-output --color never | tee "$log"
+          grep -Fxq "test $case_name ... ok" "$log"
+          test "$(grep -c '^RESULT: pass=' "$log")" = 6
+          grep -Fxq 'PASS: native assessments=6 fixture_rejected=2 malformed_unknown=2 apple_g3_accepted=2' "$log"
+          grep -Eq '^PASS: public certificate membership unchanged User=[0-9]+ Admin=[0-9]+ System=[1-9][0-9]*$' "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
