@@ -90,6 +90,8 @@ if ((Test-Path -LiteralPath $homeDir) -or (Test-Path -LiteralPath $serviceDir) -
     throw 'Testing requires a clean runner; existing state will not be removed'
 }
 
+$viewDir = Join-Path $env:RUNNER_TEMP 'nv-lifecycle-webview'
+if (Test-Path -LiteralPath $viewDir) { throw 'Refusing to use or remove a pre-existing WebView directory' }
 $workspace = Join-Path $homeDir 'profiles/Lrecovery'
 $null = New-Item -Path $workspace -ItemType Directory -Force
 $fixture = Join-Path $workspace 'config.yaml'
@@ -111,7 +113,8 @@ $settings = Join-Path $homeDir 'verge.yaml'
     Set-Content -LiteralPath (Join-Path $homeDir 'config.yaml') -Encoding utf8NoBOM
 @('ipv6: false','proxies: []','rules:','  - MATCH,REJECT') | Set-Content -LiteralPath $fixture -Encoding utf8NoBOM
 $fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash
-$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'nv-lifecycle-webview'
+$env:WEBVIEW2_USER_DATA_FOLDER = $viewDir
+$rounds = 5
 try {
     if ($serviceMode) {
         $ownInstall = $true
@@ -127,24 +130,26 @@ try {
     $core = Wait-Core 'Initial startup'
     Assert-Isolation
     Write-Host "PASS: $Mode opened an existing local workspace with exactly one matching core"
-    if ($serviceMode) {
-        # The only service core allowed here was installed by this job from the pinned package.
-        if ($core.Path -ine $installedCore -or $core.HasExited) { throw 'Refusing to stop a non-fixture core' }
-        $core.Kill()
-        if (!$core.WaitForExit(15000)) { throw 'Development core failed to exit' }
-        $newCore = Wait-Core 'Watchdog recovery' $core.Id
+    for ($round = 1; $round -le $rounds; $round++) {
+        $previousId = $core.Id
+        if ($serviceMode) {
+            # Stop only the exact owned fixture core; the installed dev service is not stopped.
+            if ($core.Path -ine $installedCore -or $core.HasExited) { throw "Round $round refused non-fixture core" }
+            $core.Kill()
+            if (!$core.WaitForExit(15000)) { throw "Round $round development core failed to exit" }
+            $core = Wait-Core "Round $round watchdog recovery" $previousId
+        } else {
+            Stop-OwnedDesktop
+            if (!$core.WaitForExit(15000)) { throw "Round $round Sidecar survived abrupt desktop exit" }
+            Assert-NoCore
+            Assert-Isolation
+            $desktop = Start-Process -FilePath $app -WorkingDirectory $root -PassThru
+            $core = Wait-Core "Round $round Sidecar relaunch" $previousId
+        }
         Assert-Isolation
-        Write-Host 'PASS: same development service recovered a new core PID after abnormal exit, no competing Sidecar'
-    } else {
-        Stop-OwnedDesktop
-        if (!$core.WaitForExit(15000)) { throw 'Sidecar survived a desktop crash' }
-        Assert-NoCore
-        Assert-Isolation
-        $desktop = Start-Process -FilePath $app -WorkingDirectory $root -PassThru
-        $newCore = Wait-Core 'Sidecar relaunch'
-        Assert-Isolation
-        Write-Host 'PASS: abrupt desktop exit reaped Sidecar; relaunch reopened the existing profile with one new Sidecar'
+        Write-Host "PASS: $Mode recovery $round/$rounds, exactly one new owned core and unchanged local profile"
     }
+    Write-Host "PASS: $Mode completed $rounds consecutive abnormal exit and recovery cycles"
     Write-Host 'PASS: selected profile bytes, disabled TUN, system proxy, DNS settings and update checks preserved'
 } finally {
     try {
@@ -158,6 +163,22 @@ try {
         }
         Assert-NoCore
         Assert-Profile
-        Write-Host 'PASS: cleanup removed owned core processes and left the local profile unchanged'
+        foreach ($folder in @($viewDir, $homeDir)) {
+            # These exact fixture paths were absent before this run. Never remove a reparse root.
+            $deadline = [DateTime]::UtcNow.AddSeconds(25)
+            while (Test-Path -LiteralPath $folder) {
+                $entry = Get-Item -LiteralPath $folder -Force
+                if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected fixture reparse point' }
+                try { Remove-Item -LiteralPath $folder -Force -Recurse -ErrorAction Stop }
+                catch {
+                    if ([DateTime]::UtcNow -ge $deadline) { throw }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+        }
+        Assert-NoCore
+        if (Get-Service $serviceName -ErrorAction SilentlyContinue) { throw 'Fixture service remained after cleanup' }
+        & $guard
+        Write-Host 'PASS: no owned core process, test service, test profile or WebView directory remains'
     }
 }
