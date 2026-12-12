@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NETVERGE_SOURCE: bfed86f00360bfe8e4a81eca67bc1cc08a0cef1e
+  NETVERGE_SOURCE: 7102002c45c2f2af4eb97c5ffa83fcb6a4e75966
   HUSKY: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: bfed86f00360bfe8e4a81eca67bc1cc08a0cef1e
+          ref: 7102002c45c2f2af4eb97c5ffa83fcb6a4e75966
           path: product
           persist-credentials: false
 
