@@ -80,9 +80,12 @@ final class Probe: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
         }
     }
 }
-let app = NSApplication.shared
-let probe = Probe()
-app.setActivationPolicy(.accessory)
-app.delegate = probe
-app.run()
+// Top-level command-line Swift is not actor-isolated in Swift 5 mode.
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let probe = Probe()
+    app.setActivationPolicy(.accessory)
+    app.delegate = probe
+    withExtendedLifetime(probe) { app.run() }
+}
 exit(2)
