@@ -159,20 +159,14 @@ async fn restore_backup_archive(path: PathBuf, source: RestoreSource) -> Result<
             let entry = zip.by_index(index)?;
             let name = entry.name()?;
             crate::core::mitm::validate_backup_entry(name.as_ref(), entry.unix_mode())?;
-            if matches!(source, RestoreSource::Local) {
-                local_paths.push(local_restore::entry_path(name.as_ref())?);
-            }
+            local_paths.push(local_restore::entry_path(name.as_ref())?);
         }
         match source {
-            RestoreSource::Local => local_restore::extract(&home_dir, &local_paths, |stage| {
+            RestoreSource::Local | RestoreSource::WebDav => local_restore::extract(&home_dir, &local_paths, |stage| {
                 zip.extract(stage)?;
                 Ok(())
-            })?,
-            RestoreSource::WebDav => {
-                zip.extract(&home_dir)?;
-            }
+            }),
         }
-        Ok(())
     })
     .await
     .map_err(|join| anyhow!("backup extraction task failed: {join}"))??;
