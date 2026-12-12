@@ -1,0 +1,56 @@
+name: NetVerge Windows local review history privacy
+
+on:
+  push:
+    branches: [test/windows-native-review-history-fields]
+    paths: ['.github/workflows/netverge-native-review-history-fields.yml', 'scripts-workflow/native-review-history-fields/**']
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  NETVERGE_SOURCE: 05aefd46e508f2693872c60bd19804258a9576a7
+
+jobs:
+  history:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 05aefd46e508f2693872c60bd19804258a9576a7
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: fixture
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Verify exact product revision, format and types
+        working-directory: product
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          pnpm install --frozen-lockfile
+          pnpm exec biome format src/components/mitm/module-subscription-review-history.ts
+          pnpm typecheck
+      - name: Exercise local records without starting the app or making requests
+        working-directory: product
+        run: |
+          set -euo pipefail
+          cp ../fixture/scripts-workflow/native-review-history-fields/legacy-review-fields.test.ts src/components/mitm/
+          pnpm exec vitest run --reporter=verbose --color false src/components/mitm/module-subscription-review-history.test.ts src/components/mitm/legacy-review-fields.test.ts
