@@ -1,0 +1,63 @@
+name: NetVerge Windows public root membership boundary
+on:
+  push:
+    branches: [test/windows-readonly-trust-status]
+    paths:
+      - .github/workflows/netverge-windows-trust-member.yml
+      - scripts-workflow/windows-trust-member/**
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  public-root-member:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+          sparse-checkout: scripts-workflow/windows-trust-member
+      - uses: actions/checkout@v7
+        with:
+          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+          path: product
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Pin product and overlay test-only assertions
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        working-directory: product
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$(git hash-object src-tauri/src/core/mitm/trust.rs)" = "$(git rev-parse HEAD:src-tauri/src/core/mitm/trust.rs)"
+          test "$(git rev-parse HEAD:src-tauri/src/core/mitm/trust.rs)" = "113c1676db49ae6117f15ea2ebc6ef2513fbe2a9"
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+          printf '\n' >> src-tauri/src/core/mitm/trust.rs
+          cat ../harness/scripts-workflow/windows-trust-member/check.rs >> src-tauri/src/core/mitm/trust.rs
+      - name: Type-check before linking the Windows regression
+        working-directory: product
+        run: cargo check --locked -p clash-verge --lib --tests --features clippy,netverge-windows-test
+      - name: Check an existing public root against independent offline Windows policy and native read-only membership
+        shell: pwsh
+        working-directory: product
+        run: '& ../harness/scripts-workflow/windows-trust-member/verify.ps1'
