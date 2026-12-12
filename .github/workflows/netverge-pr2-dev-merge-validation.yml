@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NETVERGE_SOURCE: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+  NETVERGE_SOURCE: 432b5068e024e2978770ff35ca41b0c370f195be
   HUSKY: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          ref: 432b5068e024e2978770ff35ca41b0c370f195be
           path: product
           persist-credentials: false
 
@@ -90,12 +90,13 @@ jobs:
           pnpm gen:contract --check
           git diff --exit-code "$NETVERGE_SOURCE" -- src/services/bindings.ts
 
-      - name: Verify each selected ACL and state regression ran and passed
+      - name: Verify each selected ACL, state and workspace regression ran and passed
         if: matrix.suite == 'storage-state'
         run: |
           acl=core::owner_identity::windows_owner::ca_storage
           workspace=config::workspace::publication_tests
           publication=core::mitm::module_manager::publication::tests
+          read=config::workspace::read_tests
           cases=(
             "core::backup::tests::backup_reads_regular_profile_but_skips_file_link"
             "core::backup::tests::backup_preserves_nested_profiles"
@@ -107,6 +108,12 @@ jobs:
             "${workspace}::failed_destination_keeps_previous_profile_inactive"
             "${publication}::failed_publication_restores_original_or_absent_store"
             "${publication}::oversized_snapshot_rejected_at_reader_boundary"
+            "${read}::reads_legacy_profile_without_creating_workspace"
+            "${read}::reads_active_profile_workspace_without_rewriting_it"
+            "${read}::rejects_a_different_profile_workspace"
+            "${read}::reports_no_selection_without_a_profiles_directory"
+            "${read}::reports_legacy_file_without_reading_its_contents"
+            "${read}::reports_only_owned_existing_workspace_as_available"
           )
           log="$(mktemp)"
           cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
@@ -125,7 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          ref: 432b5068e024e2978770ff35ca41b0c370f195be
           persist-credentials: false
 
       - name: Verify exact merge source
@@ -192,7 +199,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
         with:
-          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          ref: 432b5068e024e2978770ff35ca41b0c370f195be
           persist-credentials: false
 
       - name: Verify exact merge source
@@ -246,7 +253,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          ref: 432b5068e024e2978770ff35ca41b0c370f195be
           persist-credentials: false
 
       - name: Verify exact merge source
