@@ -78,6 +78,24 @@ jobs:
           path: acceptance-harness
           sparse-checkout: scripts-workflow/installed-subscription-review
 
+      - name: Save a real review record into a fresh disposable WebView2 profile
+        timeout-minutes: 5
+        run: |
+          $harness = Join-Path $PWD 'acceptance-harness/scripts-workflow/installed-subscription-review'
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $harness 'verify.ps1'), [ref]$null, [ref]$errors
+          )
+          if ($errors) { throw $errors }
+          node (Join-Path $harness 'prepare.mjs')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'nv-history/data'
+          dotnet run --project (Join-Path $harness 'writer/Writer.csproj') --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path (Join-Path $env:RUNNER_TEMP 'nv-history/receipt.json'))) {
+            throw 'Writer did not return a saved receipt'
+          }
+
       - name: Verify raw binding bytes before bundle preparation
         run: |
           $binding = 'src/services/bindings.ts'
@@ -161,7 +179,7 @@ jobs:
           done
           echo 'Verified the availability message and history view in the embedded frontend build.'
 
-      - name: Verify ordinary install, startup, and uninstall
+      - name: Verify ordinary NSIS, empty and saved history, timestamp, expand, collapse and uninstall
         run: |
           $artifact = @(Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis -File -Filter '*.exe')
           if ($artifact.Count -ne 1) { throw "Expected exactly one NSIS installer, got $($artifact.Count)" }
@@ -225,6 +243,15 @@ jobs:
           $verify = Join-Path $PWD 'acceptance-harness/scripts-workflow/installed-subscription-review/verify.ps1'
           powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe
           if ($LASTEXITCODE -ne 0) { throw "Installed read-only review acceptance failed ($LASTEXITCODE)" }
+
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'nv-history/data'
+          $receipt = Join-Path $env:RUNNER_TEMP 'nv-history/receipt.json'
+          try {
+            powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe -ReceiptPath $receipt
+            if ($LASTEXITCODE -ne 0) { throw "Installed populated history check failed ($LASTEXITCODE)" }
+          } finally {
+            Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER
+          }
 
           $uninstaller = Join-Path $install 'uninstall.exe'
           if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller missing' }

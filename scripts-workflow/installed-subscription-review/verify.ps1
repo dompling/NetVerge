@@ -1,5 +1,6 @@
 param(
-  [Parameter(Mandatory = $true)][string]$Exe
+  [Parameter(Mandatory = $true)][string]$Exe,
+  [string]$ReceiptPath
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a clean hosted runner only' }
@@ -31,6 +32,16 @@ function Wait-Ui($App, [scriptblock]$Check, [string]$Label) {
     } catch [System.Windows.Automation.ElementNotAvailableException] {}
     Start-Sleep -Milliseconds 300
   } while ([DateTime]::UtcNow -lt $deadline)
+  if ($ReceiptPath -and $nodes) {
+    foreach ($node in $nodes) {
+      try {
+        $labelText = [string]$node.Current.Name
+        if ($labelText -match '^(8\.8\.37|No saved reviews|Local review history could not|Manifest SHA256: a1|Baseline at review time: b2|Added: 1)') {
+          Write-Host "Review fixture: $labelText, $($node.Current.ControlType.ProgrammaticName), offscreen=$($node.Current.IsOffscreen)"
+        }
+      } catch [System.Windows.Automation.ElementNotAvailableException] {}
+    }
+  }
   throw "Timed out waiting for: $Label"
 }
 
@@ -96,6 +107,63 @@ function Assert-NoPreview($Nodes) {
   }
 }
 
+function Test-Visible($Nodes, [string]$Text) {
+  foreach ($node in $Nodes) {
+    if ((([string]$node.Current.Name -replace '\s+', '') -ieq ($Text -replace '\s+', '')) -and
+        !$node.Current.IsOffscreen) { return $true }
+  }
+  return $false
+}
+
+function Find-Comparison($Nodes, [string]$Title) {
+  foreach ($node in $Nodes) {
+    if (!$node.Current.IsEnabled -or $node.Current.IsOffscreen) { continue }
+    if (([string]$node.Current.Name -replace '\s+', '') -ine ($Title -replace '\s+', '')) { continue }
+    $pattern = $null
+    if ($node.TryGetCurrentPattern($invokePattern, [ref]$pattern) -or
+        $node.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+      return $pattern
+    }
+  }
+}
+
+function Invoke-Comparison($Control, [bool]$Open) {
+  if ($Control -is [System.Windows.Automation.InvokePattern]) { $Control.Invoke() }
+  elseif ($Open) { $Control.Expand() }
+  else { $Control.Collapse() }
+}
+
+function Check-SavedReview($App, $Receipt) {
+  if ($Receipt.version -cne '8.8.37' -or !$Receipt.localTime) { throw 'Invalid writer receipt' }
+  $dot = [char]0x00b7
+  $title = "8.8.37 $dot $($Receipt.localTime) $dot Baseline: b2b2b2b2$([char]0x2026)"
+  $manifest = 'Manifest SHA256: ' + ('a1' * 32)
+  $baseline = 'Baseline at review time: ' + ('b2' * 32)
+  $counts = "Added: 1 $dot Changed: 2 $dot Removed: 3"
+  $collapsed = {
+    param($Nodes)
+    Assert-NoPreview $Nodes
+    if (!(Find-Name $Nodes 'Module subscription review history')) { return }
+    if ((Find-Name $Nodes 'No saved reviews for this profile.') -or
+        (Test-Visible $Nodes $manifest) -or (Test-Visible $Nodes $baseline) -or
+        (Test-Visible $Nodes $counts)) { return }
+    return Find-Comparison $Nodes $title
+  }
+  $control = Wait-Ui $App $collapsed "collapsed saved comparison with localized timestamp: $title"
+  Write-Host "PASS: installed ordinary history shows the saved version, localized timestamp and baseline: $title"
+  Invoke-Comparison $control $true
+  $control = Wait-Ui $App {
+    param($Nodes)
+    Assert-NoPreview $Nodes
+    if ((Test-Visible $Nodes $manifest) -and (Test-Visible $Nodes $baseline) -and
+        (Test-Visible $Nodes $counts)) { return Find-Comparison $Nodes $title }
+  } 'expanded saved comparison with full manifest, baseline and 1/2/3 changes'
+  Write-Host 'PASS: expanded the installed comparison and verified both full digests and all change counts (1/2/3).'
+  Invoke-Comparison $control $false
+  $null = Wait-Ui $App $collapsed 'comparison collapsed again with the same timestamp and details hidden'
+  Write-Host 'PASS: collapsed the installed comparison; details disappeared, timestamp stayed and no preview controls appeared.'
+}
+
 if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw 'Installed executable missing' }
 $app = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
 try {
@@ -112,14 +180,19 @@ try {
       return $true
     }
   } 'paused-routing message, preview unavailable, and actionable history'
-  $null = Wait-Ui $app {
-    param($Nodes)
-    if ((Find-Name $Nodes 'Module subscription review history') -and
-        (Find-Name $Nodes 'No saved reviews for this profile.')) {
-      Assert-NoPreview $Nodes
-      return $true
-    }
-  } 'history-only dialog without a preview form'
+  if ($ReceiptPath) {
+    $receipt = Get-Content -LiteralPath $ReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    Check-SavedReview $app $receipt
+  } else {
+    $null = Wait-Ui $app {
+      param($Nodes)
+      if ((Find-Name $Nodes 'Module subscription review history') -and
+          (Find-Name $Nodes 'No saved reviews for this profile.')) {
+        Assert-NoPreview $Nodes
+        return $true
+      }
+    } 'history-only dialog without a preview form'
+  }
   if (Get-Service -Name clash_verge_service,clash_verge_service_dev -ErrorAction SilentlyContinue) {
     throw 'Unexpected product service in the clean runner'
   }
