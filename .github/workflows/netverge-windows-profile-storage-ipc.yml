@@ -16,7 +16,7 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
-  NETVERGE_SOURCE: 6d4375e2bcea7ffd48d60e757739d75e0e3b90ff
+  NETVERGE_SOURCE: 6297d82e5ea796f4361eca3b6a2419bfcd9dbc1d
 
 jobs:
   workspace-ipc:
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 6d4375e2bcea7ffd48d60e757739d75e0e3b90ff
+          ref: 6297d82e5ea796f4361eca3b6a2419bfcd9dbc1d
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
