@@ -33,6 +33,11 @@ function mount() {
 let calls = 0
 let candidateDigest = candidateHash
 let approvedDigest: string | null = null
+let comparisonChanges: Array<{
+  entry: string
+  status: 'added' | 'removed'
+  fields: []
+}> = []
 mockIPC((command, args) => {
   if (command !== 'preview_mitm_module_subscription' ||
       args?.source !== 'https://example.test/synthetic.json') {
@@ -46,7 +51,7 @@ mockIPC((command, args) => {
     manifestSha256: candidateDigest,
     approvedSha256: approvedDigest,
     proposedHostnames: [],
-    changes: [],
+    changes: comparisonChanges,
     unverifiedAssets: [],
   }
 })
@@ -292,6 +297,38 @@ async function test() {
     assert(window.localStorage.getItem(key) === previous, 'invalid digest changed stored bytes')
   }
   output('PASS: invalid candidate and approved digests cannot overwrite local history or show save confirmation')
+
+  window.localStorage.removeItem(key)
+  candidateDigest = candidateHash
+  const comparisons = [
+    { baseline: 'c'.repeat(64), status: 'added', summary: 'Added: 1 · Changed: 0 · Removed: 0' },
+    { baseline: 'd'.repeat(64), status: 'removed', summary: 'Added: 0 · Changed: 0 · Removed: 1' },
+  ] as const
+  for (const { baseline, status } of comparisons) {
+    approvedDigest = baseline
+    comparisonChanges = [{ entry: 'synthetic fixture entry', status, fields: [] }]
+    await open('Preview subscription')
+    await fetchSyntheticPreview()
+    btn('Save review record')!.click()
+    await waitFor(() => contains(saved), 'comparison explicitly saved')
+  }
+  btn('Save review record')!.click()
+  const finalHistory = window.localStorage.getItem(key)!
+  assert(JSON.parse(finalHistory).length === 2, 'repeated comparison should not create a third record')
+  const beforeHistoryCalls = calls
+  await open('Review history')
+  const comparisonDetails = () => [...document.querySelectorAll<HTMLDetailsElement>('[role=dialog] details')]
+  await waitFor(() => comparisonDetails().length === 2, 'two saved comparisons reopened')
+  for (const { baseline, summary } of comparisons) {
+    const row = comparisonDetails().find((node) =>
+      node.textContent?.includes('Baseline at review time: ' + baseline))
+    assert(row, 'the comparison with its approved baseline is missing')
+    row!.querySelector('summary')!.click()
+    assert(row!.open && row!.textContent?.includes(summary), 'expanded history mixed the comparison counts')
+  }
+  assert(calls === beforeHistoryCalls, 'offline history re-open requested a preview')
+  assert(window.localStorage.getItem(key) === finalHistory, 'reading details modified storage')
+  output('PASS: same candidate with two baselines reopens as two distinct comparisons with the right counts')
 
   document.body.dataset.done = 'passed'
 }
