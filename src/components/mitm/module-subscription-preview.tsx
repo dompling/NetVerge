@@ -104,7 +104,10 @@ function reviewBaselineLabel(
   let length = 8
   for (const other of baselines) {
     if (other === digest) continue
-    while (length < digest.length && other.startsWith(digest.slice(0, length))) {
+    while (
+      length < digest.length &&
+      other.startsWith(digest.slice(0, length))
+    ) {
       length++
     }
   }
