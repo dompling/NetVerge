@@ -51,7 +51,7 @@ function retainedVersion(value: string | null) {
 
 function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
   const raw = storage.getItem(historyKey)
-  if (!raw) return []
+  if (raw === null) return []
   const records: unknown = JSON.parse(raw)
   if (!Array.isArray(records) || !records.every(isReviewRecord)) {
     throw new Error('Invalid local review history.')
