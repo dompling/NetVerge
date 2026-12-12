@@ -422,6 +422,45 @@ async function test() {
     document.removeEventListener('submit', observeSubmit, true)
   }
   output('PASS: Preview subscription Tab reaches URL then comparison, Enter and Space retain focus, Escape restores opener without submitting, requesting or writing history')
+
+  const legacyDate = 'Fri, 03 Jul 2026 08:09:10 GMT (synthetic-import-label)'
+  const isoDate = '2026-07-03T08:09:10.000Z'
+  const oldRecord = JSON.stringify([{ ...fixtureRow, savedAt: legacyDate }])
+  window.localStorage.setItem(key, oldRecord)
+  const beforeDate = calls
+  const localDate = new Date(isoDate).toLocaleString()
+  await open('Review history')
+  await waitFor(() => summaries().some((node) => node.textContent?.includes(localDate)), 'legacy instant displayed')
+  assert(!contains('synthetic-import-label') && calls === beforeDate, 'opening the old record exposed a comment or fetched data')
+  assert(window.localStorage.getItem(key) === oldRecord, 'opening history rewrote its timestamp')
+
+  approvedDigest = null
+  comparisonChanges = []
+  await open('Preview subscription')
+  await fetchSyntheticPreview()
+  assert(calls === beforeDate + 1 && window.localStorage.getItem(key) === oldRecord, 'preview alone rewrote the old record')
+  btn('Save review record')!.click()
+  await waitFor(() => contains(saved), 'manual save with a legacy date')
+  const persisted = window.localStorage.getItem(key)!
+  const retained = JSON.parse(persisted)
+  assert(
+    retained.length === 2 && retained[1].manifestSha256 === priorHash &&
+    retained[1].savedAt === isoDate && !persisted.includes('synthetic-import-label'),
+    'the old instant was lost or its comment survived the explicit save',
+  )
+  output('PASS: a legacy timestamp keeps the same displayed instant and loses its comment only on explicit save')
+
+  const brokenDate = JSON.stringify([{ ...fixtureRow, savedAt: 'not-a-timestamp' }])
+  window.localStorage.setItem(key, brokenDate)
+  await open('Preview subscription')
+  await waitFor(() => contains(unreadable), 'invalid timestamp reported')
+  assert(!contains(empty), 'invalid timestamp was treated as empty history')
+  await fetchSyntheticPreview()
+  btn('Save review record')!.click()
+  await waitFor(() => contains(unsaved), 'manual save blocked for invalid timestamp')
+  assert(!contains(saved) && window.localStorage.getItem(key) === brokenDate, 'saving over an invalid timestamp changed history')
+  output('PASS: an invalid saved timestamp reports unreadable history and cannot be overwritten')
+
   document.body.dataset.done = 'passed'
 }
 

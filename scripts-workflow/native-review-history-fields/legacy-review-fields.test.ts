@@ -147,3 +147,60 @@ it.each(['manifestSha256', 'approvedSha256'] as const)(
     expect(readReviewHistory(storage, 'profile-a')).toHaveLength(1)
   },
 )
+
+function timestampFixture(savedAt: string) {
+  const record = {
+    profileUid: 'profile-a',
+    version: '1.2.3',
+    manifestSha256: 'a'.repeat(64),
+    approvedSha256: 'b'.repeat(64),
+    savedAt,
+    added: 1,
+    changed: 2,
+    removed: 3,
+  }
+  const original = JSON.stringify([record])
+  let raw = original
+  const writes: string[] = []
+  const storage = {
+    getItem: () => raw,
+    setItem: (_key: string, text: string) => {
+      writes.push(text)
+      raw = text
+    },
+  }
+  const saveOtherProfile = () =>
+    saveReviewRecord(storage, 'profile-b', {
+      version: record.version,
+      manifestSha256: record.manifestSha256,
+      approvedSha256: record.approvedSha256,
+      changes: [],
+    })
+  return { record, original, storage, writes, saveOtherProfile }
+}
+
+it.each([
+  ['Fri, 03 Jul 2026 08:09:10 GMT (synthetic-import-label)', '2026-07-03T08:09:10.000Z'],
+  ['2026-07-03T16:09:10.456+08:00', '2026-07-03T08:09:10.456Z'],
+])('normalizes %s to ISO in memory, then on explicit save only', (legacy, iso) => {
+  const { record, original, storage, writes, saveOtherProfile } = timestampFixture(legacy)
+  const expected = { ...record, savedAt: iso }
+  expect(readReviewHistory(storage, 'profile-a')).toEqual([expected])
+  expect(storage.getItem()).toBe(original)
+  expect(writes).toHaveLength(0)
+
+  const [other] = saveOtherProfile()
+  expect(writes).toHaveLength(1)
+  expect(other.profileUid).toBe('profile-b')
+  expect(JSON.parse(storage.getItem())).toEqual([other, expected])
+  expect(storage.getItem()).not.toContain(legacy)
+  expect(readReviewHistory(storage, 'profile-a')).toEqual([expected])
+})
+
+it('refuses to read or overwrite an invalid saved timestamp', () => {
+  const { storage, original, writes, saveOtherProfile } = timestampFixture('not-a-timestamp')
+  expect(() => readReviewHistory(storage, 'profile-a')).toThrow('Invalid local review history.')
+  expect(saveOtherProfile).toThrow('Invalid local review history.')
+  expect(writes).toHaveLength(0)
+  expect(storage.getItem()).toBe(original)
+})

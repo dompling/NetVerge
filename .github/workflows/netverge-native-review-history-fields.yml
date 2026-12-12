@@ -13,7 +13,7 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
-  NETVERGE_SOURCE: fde3db2661737a5b8ef0a77554981a92c3c149ff
+  NETVERGE_SOURCE: d5e55ea4d8ee4e371da6a5caa6cfeb16fbe987a8
 
 jobs:
   history:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: fde3db2661737a5b8ef0a77554981a92c3c149ff
+          ref: d5e55ea4d8ee4e371da6a5caa6cfeb16fbe987a8
           path: product
           persist-credentials: false
       - uses: actions/checkout@v7
