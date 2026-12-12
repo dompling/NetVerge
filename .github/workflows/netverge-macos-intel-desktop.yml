@@ -1,0 +1,84 @@
+name: NetVerge macOS x86_64 desktop executable and offline regressions
+
+on:
+  push:
+    branches: [test/macos-arm64-desktop]
+    paths: ['.github/workflows/netverge-macos-intel-desktop.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  x86_64:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
+      TARGET: x86_64-apple-darwin
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      NODE_OPTIONS: --max-old-space-size=4096
+      HUSKY: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 9589269114b7f7d498b917048aabc703ce416fcc
+          persist-credentials: false
+      - name: Assert Intel host and exact product revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          sw_vers
+          printf 'PASS: native %s source=%s\n' "$(uname -m)" "$NETVERGE_SOURCE"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - name: Prepare the unmodified macOS build inputs without installing services
+        run: |
+          set -euo pipefail
+          rustc -vV | grep -Fx "host: $TARGET"
+          pnpm install --frozen-lockfile
+          pnpm run prebuild "$TARGET"
+      - name: Test offline review records and view model
+        run: |
+          set -euo pipefail
+          pnpm test src/components/mitm/module-subscription-review-history.test.ts src/components/mitm/mitm-view-model.test.ts
+      - name: Build the real desktop frontend
+        run: |
+          set -euo pipefail
+          pnpm run web:build
+          test -s dist/index.html
+          test -n "$(find dist/assets -name '*.js' -type f -print -quit)"
+      - name: Link and inspect the default-feature Tauri application binary
+        run: |
+          set -euo pipefail
+          cargo build --locked --target "$TARGET" -p clash-verge --bin clash-verge
+          app="target/$TARGET/debug/clash-verge"
+          test -x "$app"
+          file "$app"
+          test "$(lipo -archs "$app")" = x86_64
+          otool -L "$app" | grep -F 'WebKit.framework/'
+          printf 'PASS: native desktop binary arch=x86_64 bytes=%s frontend=dist no bundle or launch\n' "$(stat -f '%z' "$app")"
+      - name: Verify six workspace reads and two startup decisions on x86_64
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/x86_64-tests.log"
+          cargo test --locked --target "$TARGET" -p clash-verge --lib -- config::workspace::read_tests:: startup_tests:: --test-threads=1 | tee "$log"
+          test "$(grep -c '^test config::workspace::read_tests::.* \.\.\. ok$' "$log")" = 6
+          test "$(grep -c '^test startup_tests::.* \.\.\. ok$' "$log")" = 2
+          grep -F 'test result: ok. 8 passed; 0 failed; 0 ignored;' "$log"
+          git diff --exit-code HEAD -- src/ src-tauri/src/ src-tauri/tauri.conf.json src-tauri/tauri.macos.conf.json Cargo.lock pnpm-lock.yaml
+          printf 'PASS: six workspace and two startup tests; no product source or lockfile edits\n'
