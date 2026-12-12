@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  NETVERGE_SOURCE: '9589269114b7f7d498b917048aabc703ce416fcc'
+  NETVERGE_SOURCE: '2af546958fb65a5770df5968901a93d512da4838'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
@@ -36,7 +36,7 @@ jobs:
           sparse-checkout: scripts-workflow/local-restore-files
       - uses: actions/checkout@v7
         with:
-          ref: '9589269114b7f7d498b917048aabc703ce416fcc'
+          ref: '2af546958fb65a5770df5968901a93d512da4838'
           persist-credentials: false
           path: product
       - uses: dtolnay/rust-toolchain@stable
@@ -48,7 +48,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
           git diff --exit-code HEAD
-          test "$(git rev-parse HEAD:src-tauri/src/feat/backup.rs)" = '074186a29a0ce3eca48f91745ae2bf7ac4573492'
+          test "$(git rev-parse HEAD:src-tauri/src/feat/backup.rs)" = 'bce6212f32479fc3695df753b16835f2526e8f06'
           mkdir -p src-tauri/sidecar src-tauri/resources dist
           touch dist/index.html
           for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
