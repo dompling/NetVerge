@@ -1,6 +1,6 @@
 use super::{CmdResult, StringifyErr as _, WithErrorCode as _, coded_error};
 use crate::cmd::validate::{ValidationNoticeTarget, handle_validation_notice};
-use crate::config::profiles;
+use crate::config::{profiles, workspace};
 use crate::core::notify::NoticeStatus;
 use crate::utils::window_manager::WindowManager;
 use crate::{
@@ -40,6 +40,14 @@ pub async fn get_profiles() -> CmdResult<SharedDraft<IProfiles>> {
     let draft = Config::profiles().await;
     let data = draft.data_arc();
     Ok(data)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_active_profile_storage() -> workspace::ActiveProfileStorage {
+    let profiles = Config::profiles().await.latest_arc();
+    let dir = dirs::app_profiles_dir().ok();
+    workspace::inspect_active_profile_storage(&profiles, dir.as_deref())
 }
 
 #[tauri::command]
