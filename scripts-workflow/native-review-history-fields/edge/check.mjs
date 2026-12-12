@@ -75,18 +75,24 @@ try {
   const evaluate = (expression) => request('Runtime.evaluate', { expression, returnByValue: true })
   const key = async (name, code, virtualKey) => {
     const params = { key: name, code, windowsVirtualKeyCode: virtualKey }
-    await request('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params })
+    await request('Input.dispatchKeyEvent', { type: 'keyDown', ...params })
     await request('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
   }
   const focusedSummary = 'document.activeElement?.matches("[role=dialog] details > summary")'
   const openSummary = focusedSummary + ' && document.activeElement.parentElement.open'
   async function verifyKeyboard() {
+    await request('Page.bringToFront', {})
+    await request('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await sleep(300)
+    const visited = []
     let reached = false
     for (let index = 0; index < 10 && !reached; index++) {
       await key('Tab', 'Tab', 9)
       reached = await evaluate(focusedSummary)
+      visited.push(await evaluate('document.activeElement?.tagName + ":" + (document.activeElement?.textContent?.trim().slice(0, 72) || "")'))
     }
-    if (!reached || await evaluate(openSummary)) throw new Error('Tab did not reach a collapsed summary')
+    if (!reached) throw new Error('Tab did not reach a summary; focus path: ' + JSON.stringify(visited))
+    if (await evaluate(openSummary)) throw new Error('The focused summary was already expanded')
     const label = await evaluate('document.activeElement.textContent')
     if (!label.includes('Baseline:')) throw new Error('Focused summary does not identify a baseline')
     await key('Enter', 'Enter', 13)
