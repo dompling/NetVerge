@@ -91,7 +91,7 @@ def seal(path, entitlements):
     ent.write_bytes(plistlib.dumps(entitlements))
     run("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime",
         "--entitlements", ent, path)
-    actual = sp.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", path])
+    actual = sp.check_output(["/usr/bin/codesign", "-d", "--entitlements", ":-", path])
     require(plistlib.loads(actual) == entitlements, "unexpected entitlements")
     info = sp.check_output(["/usr/bin/codesign", "-d", "-vvv", path], stderr=sp.STDOUT, text=True)
     require("Signature=adhoc" in info and "Authority=" not in info, "not locally sealed")
