@@ -336,6 +336,8 @@ pub(crate) fn suspend_workspace_modules() -> Result<bool> {
     };
     modules.publish(&empty)?;
     *active = empty;
+    drop(active);
+    drop(modules);
     Ok(true)
 }
 
