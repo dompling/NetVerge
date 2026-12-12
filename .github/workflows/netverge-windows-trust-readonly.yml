@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
   NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
@@ -19,8 +22,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RUNNER_KIND: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +38,8 @@ jobs:
         with:
           toolchain: '1.100.0'
       - name: Pin product and overlay test-only assertions
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         working-directory: product
         run: |
           set -euo pipefail
@@ -59,7 +62,7 @@ jobs:
           set -euo pipefail
           testcase=core::mitm::trust::readonly_acceptance::windows_readonly_trust_matrix
           log="$(mktemp)"
-          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test "$testcase" -- --exact --nocapture --color never | tr -d '\r' | tee "$log"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test "$testcase" -- --exact --show-output --color never | tr -d '\r' | tee "$log"
           grep -Fx "test $testcase ... ok" "$log"
           grep -Fx 'PASS: 36 decisions; 18 explicitly distrusted, 12 unknown, 5 present unverified, 1 not found' "$log"
           grep -Fx 'PASS: 3 native reads, fixture absent from both root stores; no trust-store changes requested' "$log"
