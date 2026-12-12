@@ -69,6 +69,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::exit_app,
             cmd::get_network_interfaces_info,
             cmd::get_profiles,
+            cmd::get_active_profile_storage,
             cmd::enhance_profiles,
             cmd::patch_profiles_config,
             cmd::view_profile,
