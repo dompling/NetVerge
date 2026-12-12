@@ -1,0 +1,136 @@
+name: NetVerge Windows isolated lifecycle recovery
+
+on:
+  push:
+    branches: [test/windows-lifecycle-recovery-89]
+    paths:
+      - .github/workflows/netverge-windows-lifecycle-recovery.yml
+      - scripts-workflow/windows-lifecycle-recovery/**
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  desktop:
+    name: Windows isolated package / ${{ matrix.mode }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [sidecar, service]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts-workflow/windows-lifecycle-recovery
+            engines/mihomo-route/service
+      - name: Fetch same-revision Windows test ZIP
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48960851201
+          name: NetVerge-MITM-Test-Windows-x64-9589269.zip
+          path: desktop-artifact
+      - name: Verify isolated identity and pinned desktop manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path -LiteralPath 'desktop-artifact').Path
+          $archive = Join-Path $root 'NetVerge-MITM-Test-Windows-x64-9589269.zip'
+          if (Test-Path -LiteralPath $archive -PathType Leaf) {
+            if ((Get-FileHash -LiteralPath $archive).Hash -ine '15a2c394ee4b4c6489d4fa96dfad4f6350fbf0ef1b5324aa9d5eca7ffcf86a80') {
+              throw 'Wrong package digest'
+            }
+            $root = Join-Path $env:RUNNER_TEMP 'nv-89-package'
+            Expand-Archive -LiteralPath $archive -DestinationPath $root
+          }
+          $manifest = Get-Content (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.revision -cne $env:NETVERGE_SOURCE) { throw 'Wrong desktop revision' }
+          foreach ($file in @('NetVerge-MITM.exe','verge-mihomo.exe','service/clash-verge-service.exe','service/clash-verge-service-install.exe','service/clash-verge-service-uninstall.exe')) {
+            if ((Get-FileHash -LiteralPath (Join-Path $root $file)).Hash -ine $manifest.sha256.$file) { throw "Wrong digest for $file" }
+          }
+          & ./engines/mihomo-route/service/assert-product-namespace-unused.ps1
+          $proc = Start-Process -FilePath (Join-Path $root 'NetVerge-MITM.exe') -WorkingDirectory $root -ArgumentList '--verify-test-package-isolation' -PassThru
+          if (!$proc.WaitForExit(20000) -or $proc.ExitCode -ne 0) { throw 'Test identity check failed' }
+          "NV_PACKAGE=$root" >> $env:GITHUB_ENV
+          Write-Host "PASS: isolated test identity and package revision $env:NETVERGE_SOURCE"
+      - name: Exercise existing local profile, abnormal exit and recovery
+        env:
+          NV_RUNNER_KIND: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          & ./scripts-workflow/windows-lifecycle-recovery/check.ps1 -Mode '${{ matrix.mode }}'
+      - name: Check production namespace after the isolation test
+        if: always()
+        shell: pwsh
+        run: '& ./engines/mihomo-route/service/assert-product-namespace-unused.ps1'
+
+  lifecycle:
+    name: Windows lifecycle, ownership and route regressions
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 9589269114b7f7d498b917048aabc703ce416fcc
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Verify source and supply inert build inputs
+        run: |
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+      - name: Require every lifecycle, owner and recovery test to run
+        run: |
+          set -euo pipefail
+          cases=(
+            core::manager::lifecycle::tests::blocked_windows_fallback_records_failure_without_starting_sidecar
+            core::manager::lifecycle::tests::failed_service_install_can_continue_with_an_existing_sidecar
+            core::manager::lifecycle::tests::startup_waits_when_a_service_requirement_cannot_be_satisfied
+            core::manager::lifecycle::tests::handoff_sidecar_cleanup_is_clear_gated_and_ordered
+            core::manager::lifecycle::tests::handoff_cleanup_failure_aborts_fallback_and_leaves_service_alive
+            core::manager::lifecycle::tests::handoff_chosen_core_without_readiness_never_applies_proxy
+            core::manager::lifecycle::tests::service_config_replacement_is_controlled_and_generation_safe_on_every_platform
+            core::manager::lifecycle::tests::restart_start_failure_keeps_proxy_direct_guard_stopped_and_pac_unavailable
+            core::manager::lifecycle::tests::proxy_restore_requires_the_same_ready_core_generation
+            core::manager::state::readiness_tests::only_the_current_sidecar_termination_clears_local_state
+            core::manager::state::tests::job_kills_child_on_handle_drop
+            core::runstate::tests::sidecar_is_refused_when_the_service_is_usable_or_unknown
+            core::runstate::owner::tests::a_status_saying_we_are_not_the_owner_is_displacement
+            core::runstate::owner::tests::a_fatal_service_recovers_immediately
+            core::runstate::owner::tests::a_briefly_missing_core_is_tolerated_then_recovered
+            core::runstate::owner::tests::a_core_that_comes_back_clears_the_missing_run
+            core::mitm::tests::recovery_budget_is_bounded_and_generation_scoped
+            core::mitm::service_generation::tests::rejects_stale_owner_and_process_samples_after_watchdog_restart
+            core::mitm::service_generation::tests::only_authenticated_running_status_with_process_identity_is_ready
+            core::mitm::route_runtime::tests::persisted_selection_is_bootstrap_bound_and_never_contains_runtime_secrets
+          )
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact --color never --format pretty "${cases[@]}" | tr -d '\r' | tee "$log"
+          for name in "${cases[@]}"; do
+            grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing pass: $name"; exit 1; }
+          done
+          echo "PASS: ${#cases[@]} exact lifecycle, owner and route checks"
