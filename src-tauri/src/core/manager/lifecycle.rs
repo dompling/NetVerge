@@ -523,6 +523,9 @@ impl CoreManager {
     async fn stop_sidecar_after_proxy_clear(&self) -> Result<()> {
         let result =
             run_sidecar_termination_transition(proxy_control::clear, || self.stop_core_by_sidecar_unprepared()).await;
+        if result.is_ok() {
+            crate::core::mitm::stop_worker().await;
+        }
         #[cfg(target_os = "macos")]
         if matches!(*self.get_running_mode(), RunningMode::NotRunning) {
             crate::utils::resolve::dns::sync_public_dns().await;
@@ -641,6 +644,19 @@ impl CoreManager {
 
         let startup = self.prepare_startup().await;
         tracing::Span::current().record("decision", tracing::field::debug(&startup));
+        if crate::core::mitm::route_runtime::service_requested() {
+            let result = match startup {
+                StartupDecision::Service => self.start_core_by_service().await,
+                _ => Err(anyhow::anyhow!(
+                    "guarded MITM service mode requires a ready Windows development service"
+                )),
+            };
+            if let Err(error) = &result {
+                crate::core::mitm::route_runtime::report_service_failure(error);
+                self.rollback_failed_start().await;
+            }
+            return result;
+        }
         if matches!(startup, StartupDecision::Wait) {
             self.rollback_failed_start().await;
             #[cfg(target_os = "macos")]
@@ -727,6 +743,9 @@ impl CoreManager {
     async fn start_sidecar_after_service_failure(&self, error: anyhow::Error) -> Result<()> {
         use crate::core::runstate::RUN_STATE;
 
+        if crate::core::mitm::route_runtime::service_requested() {
+            return Err(error.context("guarded MITM service mode requires the approved service core"));
+        }
         if Handle::global().is_exiting() {
             return Err(error.context("application exited before Sidecar fallback"));
         }
@@ -781,6 +800,9 @@ impl CoreManager {
             RunningMode::Sidecar => self.stop_core_by_sidecar_unprepared().await,
             RunningMode::NotRunning => Ok(()),
         };
+        if result.is_ok() && matches!(*self.get_running_mode(), RunningMode::NotRunning) {
+            crate::core::mitm::stop_worker().await;
+        }
         // A Sidecar whose exit wait failed is already marked stopped; a core still running keeps its DNS.
         #[cfg(target_os = "macos")]
         if matches!(*self.get_running_mode(), RunningMode::NotRunning) {
@@ -802,6 +824,11 @@ impl CoreManager {
 
     pub(crate) async fn restart_core_during_config_update(&self) -> Result<()> {
         let _life = self.lifecycle_lock.lock().await;
+        self.restart_core_locked().await
+    }
+
+    /// Caller must hold lifecycle_lock and config-update ownership.
+    pub(super) async fn restart_core_locked(&self) -> Result<()> {
         let proxy_intent = self.proxy_stop_intent().await;
         run_core_replacement_transition(
             || self.controlled_stop_core_with_intent(proxy_intent),
@@ -839,7 +866,8 @@ impl CoreManager {
         #[cfg(target_os = "windows")]
         self.wait_for_service_if_needed().await;
 
-        let service_required = Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false);
+        let service_required = crate::core::mitm::route_runtime::service_requested()
+            || Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false);
         if service_required
             && matches!(SERVICE_MANAGER.current().await, ServiceStatus::NotInstalled)
             && SERVICE_MANAGER.require_install_for_session().is_err()
@@ -891,6 +919,10 @@ impl CoreManager {
         use std::sync::atomic::Ordering;
         use std::time::Instant;
 
+        // Do not hand an original-route development generation to a stock service.
+        if crate::core::mitm::route_runtime::requested() {
+            return;
+        }
         // An accepted Sidecar is the user's decision for this session, not a wait for the Service.
         let needs_service = Config::verge().await.latest_arc().enable_tun_mode.unwrap_or(false)
             && !crate::core::runstate::RUN_STATE.state().sidecar_allowed;
@@ -954,6 +986,9 @@ impl CoreManager {
     #[cfg(target_os = "windows")]
     #[tracing::instrument(skip_all, level = "debug", fields(outcome = tracing::field::Empty))]
     async fn try_handoff_sidecar_to_service(&self) -> HandoffOutcome {
+        if crate::core::mitm::route_runtime::requested() {
+            return HandoffOutcome::Done;
+        }
         // Before probing: a probe reply records an observation, which clears sidecar_allowed.
         if crate::core::runstate::RUN_STATE.state().sidecar_allowed {
             return HandoffOutcome::Done;

@@ -912,6 +912,141 @@ export interface TranslationResources {
           }
         }
       }
+      mitm: {
+        addHost: string
+        assessments: {
+          explicitly_distrusted: string
+          no_certificate: string
+          not_found_in_checked_stores: string
+          present_unverified: string
+          root_policy_accepted: string
+          root_policy_rejected: string
+          unknown: string
+          unsupported: string
+        }
+        certificate: string
+        close: string
+        config: {
+          active: string
+          conflict: string
+          currentNotProof: string
+          dirty: string
+          disabled: string
+          discard: string
+          duplicateHost: string
+          enable: string
+          enabled: string
+          hostname: string
+          hostnameHint: string
+          hostnamePlaceholder: string
+          invalidHost: string
+          loading: string
+          missingPolicy: string
+          noHosts: string
+          none: string
+          notAvailable: string
+          pending: string
+          pendingDescription: string
+          policy: string
+          policyHint: string
+          readError: string
+          requiresHost: string
+          requiresPolicy: string
+          restartNote: string
+          save: string
+          saved: string
+          savedNotice: string
+          selectPolicy: string
+          title: string
+          tooManyHosts: string
+        }
+        confirmHost: string
+        editHost: string
+        error: string
+        experimental: string
+        export: string
+        exported: string
+        fingerprint: string
+        generation: string
+        health: string
+        identityChanged: string
+        inactive: string
+        loading: string
+        localOnly: string
+        manage: string
+        manual: string
+        no: string
+        noCa: string
+        recent: {
+          all: string
+          clear: string
+          completed: string
+          details: string
+          empty: string
+          hideDetails: string
+          limit: string
+          matched: string
+          noHeaders: string
+          noMatches: string
+          none: string
+          pause: string
+          requestHeaders: string
+          responseHeaders: string
+          resume: string
+          search: string
+          title: string
+        }
+        recovery: string
+        refresh: string
+        removeHost: string
+        rewrite: {
+          add: string
+          addAnother: string
+          bodyHint: string
+          bodySearch: string
+          bodyTitle: string
+          bodyValue: string
+          enable: string
+          header: string
+          hint: string
+          hits: string
+          host: string
+          moveDown: string
+          moveUp: string
+          path: string
+          pathHint: string
+          pathTitle: string
+          requestHeader: string
+          requestTitle: string
+          saving: string
+          targetPath: string
+          title: string
+          value: string
+        }
+        routingPaused: string
+        serviceMode: string
+        serviceRestartRequired: string
+        states: {
+          checking: string
+          degraded: string
+          failed: string
+          inactive: string
+          local_link_healthy: string
+          recovering: string
+        }
+        stores: {
+          absent: string
+          present: string
+          unknown: string
+          unsupported: string
+        }
+        summary: string
+        systemStore: string
+        title: string
+        trust: string
+        userStore: string
+        yes: string
+      }
       modals: {
         backup: {
           actions: {

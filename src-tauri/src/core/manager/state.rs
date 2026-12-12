@@ -160,6 +160,14 @@ impl CoreManager {
 
     #[tracing::instrument(skip_all, level = "info", fields(pid = tracing::field::Empty))]
     pub(super) async fn start_core_by_sidecar(&self) -> Result<()> {
+        anyhow::ensure!(
+            !crate::core::mitm::route_runtime::service_requested(),
+            "guarded MITM service mode requires the approved Windows service core"
+        );
+        #[cfg(target_os = "windows")]
+        if !crate::core::runstate::RUN_STATE.state().is_admin && crate::core::mitm::runtime_requests_mitm().await {
+            anyhow::bail!("MITM requires an elevated TUN-capable core; refusing sidecar fallback");
+        }
         self.wait_for_sidecar_exit().await?;
         let execution = clash_verge_service_ipc::execution::reserve_sidecar()
             .await
@@ -181,9 +189,11 @@ impl CoreManager {
         };
         #[cfg(not(target_os = "windows"))]
         let config_file = Config::generate_file().await?;
+        crate::core::mitm::ensure_runtime_worker().await?;
         let app_handle = handle::Handle::app_handle();
         let clash_core = Config::verge().await.latest_arc().get_valid_clash_core();
         let config_dir = dirs::app_home_dir()?;
+        let route_launch = crate::core::mitm::route_runtime::prepare_sidecar().await?;
         #[cfg(unix)]
         discard_unwritable_core_cache(&config_dir);
 
@@ -210,6 +220,13 @@ impl CoreManager {
             "LISTEN_NAMEDPIPE_SDDL",
             crate::core::owner_identity::current_user_pipe_sddl()?,
         );
+        let command = if let Some(launch) = route_launch.as_ref() {
+            command
+                .env("NETVERGE_CORE_CONTROL_PORT", launch.port().to_string())
+                .env("NETVERGE_CORE_CONTROL_SECRET", launch.secret())
+        } else {
+            command
+        };
         let (mut rx, child) = command.spawn().map_err(|error| {
             anyhow::anyhow!(
                 "failed to start sidecar core {clash_core:?} with config {} and data directory {}: {error:#}",
@@ -302,10 +319,18 @@ impl CoreManager {
             };
         }
 
+        if let Some(launch) = route_launch
+            && let Err(error) = crate::core::mitm::route_runtime::activate(launch, core_readiness_generation).await
+        {
+            self.core_stopped();
+            let _ = child.kill();
+            return Err(error);
+        }
         #[cfg(target_os = "windows")]
         self.set_job_handle(Some(job));
         self.set_running_child_sidecar(child);
         self.core_started(RunningMode::Sidecar);
+        crate::core::mitm::record_applied_runtime(self.current_core_readiness_generation()).await;
         self.restore_selected_nodes().await;
 
         Ok(())
@@ -360,6 +385,27 @@ impl CoreManager {
 
     #[tracing::instrument(skip_all, level = "info", fields(config_file = %config_file.display()))]
     pub(super) async fn start_core_by_service_with_config(&self, config_file: &Path) -> Result<()> {
+        use crate::core::mitm::route_runtime;
+        let guarded = route_runtime::service_requested();
+        anyhow::ensure!(
+            !route_runtime::requested() || guarded,
+            "the original-route development configuration requires an explicit guarded service opt-in"
+        );
+        #[cfg(not(all(windows, feature = "netverge-windows-test")))]
+        anyhow::ensure!(
+            !guarded,
+            "guarded MITM service mode requires a NetVerge Windows development build"
+        );
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
+        let guarded_launch = match guarded {
+            true => Some(
+                route_runtime::installed_service::prepare()
+                    .await
+                    .inspect_err(route_runtime::report_service_failure)?,
+            ),
+            false => None,
+        };
+        crate::core::mitm::ensure_runtime_worker().await?;
         // 交接时等待 sidecar 释放 ext-controller 通道。
         #[cfg(target_os = "windows")]
         {
@@ -370,6 +416,15 @@ impl CoreManager {
             .await?;
             self.mark_core_ready();
             self.core_started(RunningMode::Service);
+            #[cfg(feature = "netverge-windows-test")]
+            if let Some(launch) = guarded_launch {
+                let readiness = self
+                    .current_core_readiness_generation()
+                    .context("guarded service core is not ready")?;
+                let proof = service::active_service_session()?;
+                route_runtime::installed_service::attach(launch, readiness, proof).await;
+            }
+            crate::core::mitm::record_applied_runtime(self.current_core_readiness_generation()).await;
             self.restore_selected_nodes().await;
             service::request_runtime_provider_sync(timing::RUNTIME_PROVIDER_SYNC_DELAY);
             Ok(())
@@ -380,6 +435,7 @@ impl CoreManager {
             service::run_core_by_service(config_file).await?;
             self.mark_core_ready();
             self.core_started(RunningMode::Service);
+            crate::core::mitm::record_applied_runtime(self.current_core_readiness_generation()).await;
             self.restore_selected_nodes().await;
             service::request_runtime_provider_sync(crate::constants::timing::RUNTIME_PROVIDER_SYNC_DELAY);
             Ok(())
@@ -403,6 +459,7 @@ impl CoreManager {
         self.set_job_handle(None);
         proxy_control::stop_guard().await;
         self.core_stopped();
+        crate::core::mitm::stop_worker().await;
         #[cfg(target_os = "macos")]
         crate::utils::resolve::dns::sync_public_dns().await;
     }

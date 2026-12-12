@@ -507,3 +507,36 @@ export async function checkMediaUnlock(onComplete: Channel<UnlockItem>) {
 export async function checkMediaUnlockItem(name: string) {
   return commands.checkMediaUnlockItem(name)
 }
+
+// NetVerge uses the generated IPC contract; no raw invoke or file paths.
+export const getMitmStatus = commands.getMitmStatus
+export const setMitmServiceMode = commands.setMitmServiceMode
+export const getMitmTrustStatus = commands.getMitmTrustStatus
+export const exportMitmPublicCa = commands.exportMitmPublicCa
+export const openMitmCertificateManager = commands.openMitmCertificateManager
+
+export const getMitmConfig = commands.getMitmConfig
+export const saveMitmConfig = commands.saveMitmConfig
+export const getMitmRecentRequests = commands.getMitmRecentRequests
+export const getMitmRewriteDiagnostics = commands.getMitmRewriteDiagnostics
+export const getMitmProfileModules = commands.getMitmProfileModules
+export const previewMitmModuleSubscription =
+  commands.previewMitmModuleSubscription
+export const setMitmModuleApproval = commands.setMitmModuleApproval
+export const revertMitmModuleApproval = commands.revertMitmModuleApproval
+export const setMitmScriptAuthorization = commands.setMitmScriptAuthorization
+export const replayMitmRequest = commands.replayMitmRequest
+export const armMitmResponsePreview = commands.armMitmResponsePreview
+export const clearMitmRecentRequests = commands.clearMitmRecentRequests
+export const getResponseHeaderRules = commands.getResponseHeaderRules
+export const saveResponseHeaderRules = commands.saveResponseHeaderRules
+export const getResponseHeaderHits = commands.getResponseHeaderHits
+export const getRequestHeaderRules = commands.getRequestHeaderRules
+export const saveRequestHeaderRules = commands.saveRequestHeaderRules
+export const getRequestHeaderHits = commands.getRequestHeaderHits
+export const getUrlPathRules = commands.getUrlPathRules
+export const saveUrlPathRules = commands.saveUrlPathRules
+export const getUrlPathHits = commands.getUrlPathHits
+export const getResponseBodyRules = commands.getResponseBodyRules
+export const saveResponseBodyRules = commands.saveResponseBodyRules
+export const getResponseBodyHits = commands.getResponseBodyHits

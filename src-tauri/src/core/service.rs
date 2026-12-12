@@ -7,6 +7,7 @@ use crate::{
         CoreManager,
         handle::Handle,
         manager::{CoreFailure, RunningMode},
+        mitm::service_generation::{Generation, GenerationWatch, Transition},
         owner_identity::current_owner_credentials,
         proxy_control,
         runstate::{
@@ -104,6 +105,7 @@ fn app_data_owner_command(credentials: &OwnerCredentials) -> Option<String> {
 #[derive(Clone)]
 struct ActiveServiceSession {
     proof: Arc<OwnerSessionProof>,
+    core_generation: GenerationWatch,
     supports_runtime_staging: bool,
     supports_runtime_file_read: bool,
     supports_runtime_geo_read: bool,
@@ -604,6 +606,15 @@ pub(crate) fn run_privileged_service_action(action: PendingAction) -> Result<()>
 
 /// Builds the same runtime bundle description for both service start and staging.
 async fn collect_service_runtime_bundle(config_file: &Path) -> Result<RuntimeBundle> {
+    if crate::core::mitm::route_runtime::service_requested() {
+        #[cfg(all(windows, feature = "netverge-windows-test"))]
+        {
+            let core = crate::core::mitm::route_runtime::installed_service::approved_core().await?;
+            return collect_runtime_bundle(config_file, &core).await;
+        }
+        #[cfg(not(all(windows, feature = "netverge-windows-test")))]
+        bail!("guarded MITM service mode requires a NetVerge Windows development build");
+    }
     let verge_config = Config::verge().await;
     let clash_core = verge_config.latest_arc().get_valid_clash_core();
     drop(verge_config);
@@ -748,6 +759,7 @@ pub(super) async fn start_with_existing_service(config_file: &Path) -> Result<()
             generation: result.session.generation,
             token: request.proposed_session_token,
         }),
+        core_generation: GenerationWatch::default(),
         supports_runtime_staging: capabilities.runtime_staging,
         supports_runtime_file_read: capabilities.runtime_file_read,
         supports_runtime_geo_read: capabilities.runtime_geo_read,
@@ -1476,7 +1488,15 @@ fn start_owner_monitor() {
                 break;
             }
 
+            let proof = active_service_session().ok();
             let (sample, status) = read_owner_sample().await;
+            if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != generation {
+                break;
+            }
+            observe_service_core_generation(generation, proof.as_ref(), status.as_ref()).await;
+            if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != generation {
+                break;
+            }
             if let Some(status) = &status {
                 log_core_restarts(&mut core_restarts, status);
             }
@@ -1500,6 +1520,100 @@ fn start_owner_monitor() {
             }
         }
     });
+}
+
+/// Record readiness for the actual process, separately from the existing
+/// owner/proxy lifecycle. A watchdog restart is not a new owner session.
+/// Never publish a sample from a superseded monitor or session.
+async fn observe_service_core_generation(
+    monitor: u64,
+    expected: Option<&Arc<OwnerSessionProof>>,
+    status: Option<&ServiceStatusSnapshot>,
+) {
+    let Some(expected) = expected else {
+        return;
+    };
+    let Some(previous) = service_generation_if_current(monitor, expected) else {
+        return;
+    };
+    let candidate = status.and_then(|state| Generation::from_status(expected.generation, state).ok().flatten());
+    let candidate = platform_generation_sample(expected, previous, candidate).await;
+    let mut active = ACTIVE_SERVICE_SESSION.lock();
+    let Some(session) = active.as_mut().filter(|s| Arc::ptr_eq(&s.proof, expected)) else {
+        return;
+    };
+    if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor {
+        return;
+    }
+    let transition = session.core_generation.observe(candidate);
+    let current = session.core_generation.current();
+    drop(active);
+    match transition {
+        Transition::Initial | Transition::Reconfirmed | Transition::Restarted => {
+            logging!(debug, Type::Service, "service core instance confirmed: {current:?}");
+        }
+        Transition::Rejected => {
+            logging!(
+                warn,
+                Type::Service,
+                "service core instance sample rejected; no current MITM generation"
+            );
+        }
+        Transition::Unavailable | Transition::Unchanged => {}
+    }
+}
+
+fn service_generation_if_current(monitor: u64, expected: &Arc<OwnerSessionProof>) -> Option<Option<Generation>> {
+    let active = ACTIVE_SERVICE_SESSION.lock();
+    if OWNER_MONITOR_GENERATION.load(Ordering::Acquire) != monitor {
+        return None;
+    }
+    active
+        .as_ref()
+        .filter(|s| Arc::ptr_eq(&s.proof, expected))
+        .map(|s| s.core_generation.current())
+}
+
+#[cfg(windows)]
+async fn platform_generation_sample(
+    expected: &OwnerSessionProof,
+    previous: Option<Generation>,
+    candidate: Option<Generation>,
+) -> Option<Generation> {
+    let next = candidate?;
+    (previous == Some(next) || verify_service_core_pipe(expected, next).await).then_some(next)
+}
+
+#[cfg(not(windows))]
+fn platform_generation_sample(
+    _expected: &OwnerSessionProof,
+    _previous: Option<Generation>,
+    candidate: Option<Generation>,
+) -> std::future::Ready<Option<Generation>> {
+    std::future::ready(candidate)
+}
+
+#[cfg(windows)]
+async fn verify_service_core_pipe(expected: &OwnerSessionProof, instance: Generation) -> bool {
+    let Ok(credentials) = current_owner_credentials() else {
+        return false;
+    };
+    let pipe = clash_verge_service_ipc::mihomo_ipc_path(&credentials.identity);
+    let Ok(_pipe) = crate::core::mitm::service_pipe::open_verified(&pipe, instance, Duration::from_secs(1)).await
+    else {
+        return false;
+    };
+    // Verify the owner and generation again after opening the real pipe.
+    // No bootstrap request is sent from the ordinary desktop path.
+    let Ok(reply) = clash_verge_service_ipc::get_status(&credentials).await else {
+        return false;
+    };
+    reply.code == 0
+        && reply
+            .data
+            .as_ref()
+            .and_then(|s| Generation::from_status(expected.generation, s).ok().flatten())
+            == Some(instance)
 }
 
 /// The Service logs its watchdog restarts where the app cannot read them.
@@ -1646,6 +1760,9 @@ async fn recover_after_owner_loss_while_locked(reason: OwnerRecoveryReason) {
     }
     clear_active_service_session();
     CoreManager::global().core_stopped();
+    if crate::core::mitm::route_runtime::service_requested() {
+        crate::core::mitm::stop_worker().await;
+    }
     // A displaced Service may still run TUN for its new owner, and DNS settings are system-wide.
     #[cfg(target_os = "macos")]
     if policy.reset_system_proxy {

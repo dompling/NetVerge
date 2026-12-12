@@ -1,0 +1,191 @@
+import {
+  Alert,
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material'
+import { type FormEvent, useState } from 'react'
+
+import { previewMitmModuleSubscription } from '@/services/cmds'
+
+import { errorDetail } from './rewrite-rule-model'
+
+type Preview = Awaited<ReturnType<typeof previewMitmModuleSubscription>>
+type LoadState = { source: string } & (
+  | { kind: 'idle' | 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; preview: Preview }
+)
+
+const statusLabels = {
+  added: 'Added',
+  changed: 'Changed',
+  removed: 'Removed',
+} as const
+
+function PreviewResult({ preview }: { preview: Preview }) {
+  return (
+    <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
+      <Typography variant="subtitle1">{`${preview.name} (${preview.version})`}</Typography>
+      <Typography variant="caption">{preview.id}</Typography>
+      <Typography variant="caption">{`Manifest SHA256: ${preview.manifestSha256}`}</Typography>
+      <Typography variant="caption">
+        {preview.approvedSha256
+          ? `Approved module SHA256: ${preview.approvedSha256}`
+          : 'No approved revision for this module in this profile.'}
+      </Typography>
+      {preview.proposedHostnames.length > 0 && (
+        <Typography variant="body2">
+          Proposed hosts (unchanged by preview):{' '}
+          {preview.proposedHostnames.join(', ')}
+        </Typography>
+      )}
+      {!preview.changes.length && (
+        <Typography variant="body2">
+          No rule or script definition changes.
+        </Typography>
+      )}
+      {preview.changes.map((change) => (
+        <Box component="details" key={change.entry}>
+          <Box component="summary" sx={{ cursor: 'pointer' }}>
+            {`${statusLabels[change.status]}: ${change.entry}`}
+          </Box>
+          <Stack spacing={0.5} sx={{ pl: 2, pt: 0.5 }}>
+            {change.fields.map((field) => (
+              <Typography key={field.name} variant="body2">
+                {field.name}: {field.approved ?? '—'} → {field.candidate ?? '—'}
+              </Typography>
+            ))}
+          </Stack>
+        </Box>
+      ))}
+      {preview.unverifiedAssets.length > 0 && (
+        <Alert severity="warning">
+          Referenced files were not downloaded. Their contents have not been
+          compared.
+        </Alert>
+      )}
+      {preview.unverifiedAssets.map((asset) => (
+        <Stack key={asset.entry} spacing={0}>
+          <Typography variant="body2">{`Not downloaded: ${asset.path}`}</Typography>
+          <Typography variant="caption">
+            {asset.entry}
+            {asset.approvedSha256 &&
+              ` · Previously approved content: ${asset.approvedSha256}`}
+          </Typography>
+        </Stack>
+      ))}
+    </Stack>
+  )
+}
+
+function PreviewDialog({
+  profileUid,
+  close,
+}: {
+  profileUid: string
+  close: () => void
+}) {
+  const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
+  const { source } = state
+  const busy = state.kind === 'loading'
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy || !source.trim()) return
+    setState({ kind: 'loading', source })
+    try {
+      const preview = await previewMitmModuleSubscription(
+        profileUid,
+        source.trim(),
+      )
+      setState({ kind: 'ready', source, preview })
+    } catch (error) {
+      setState({ kind: 'error', source, message: errorDetail(error) })
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={close}
+      fullWidth
+      maxWidth="md"
+      aria-labelledby="module-subscription-title"
+    >
+      <DialogTitle id="module-subscription-title">
+        Module subscription preview
+      </DialogTitle>
+      <DialogContent>
+        <Box
+          component="form"
+          id="module-subscription-form"
+          onSubmit={(event) => void submit(event)}
+        >
+          <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary">
+              Fetch one public HTTPS manifest directly (without a proxy) and
+              compare it with this profile’s approved revision. Nothing is
+              installed, enabled or executed.
+            </Typography>
+            <TextField
+              label="HTTPS manifest URL"
+              type="url"
+              value={source}
+              disabled={busy}
+              autoComplete="off"
+              slotProps={{ htmlInput: { maxLength: 4096, spellCheck: false } }}
+              onChange={(event) =>
+                setState({ kind: 'idle', source: event.target.value })
+              }
+              fullWidth
+            />
+            {state.kind === 'error' && (
+              <Alert severity="error">{state.message}</Alert>
+            )}
+            {state.kind === 'ready' && (
+              <PreviewResult preview={state.preview} />
+            )}
+          </Stack>
+        </Box>
+      </DialogContent>
+      <DialogActions>
+        <Button type="button" onClick={close}>
+          Close preview
+        </Button>
+        <Button
+          type="submit"
+          form="module-subscription-form"
+          variant="contained"
+          disabled={busy || !source.trim()}
+        >
+          {busy ? 'Fetching…' : 'Fetch preview'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+export function ModuleSubscriptionPreviewButton({
+  profileUid,
+}: {
+  profileUid: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button size="small" variant="outlined" onClick={() => setOpen(true)}>
+        Preview subscription
+      </Button>
+      {open && (
+        <PreviewDialog profileUid={profileUid} close={() => setOpen(false)} />
+      )}
+    </>
+  )
+}
