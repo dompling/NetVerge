@@ -180,8 +180,14 @@ impl IProfiles {
                         }
                     }
                 }
-                if let Ok(profiles_dir) = dirs::app_profiles_dir() {
-                    let _ = super::workspace::sync_active_workspace(None, &profiles, &profiles_dir);
+                if let Err(error) = dirs::app_profiles_dir()
+                    .and_then(|dir| super::workspace::sync_active_workspace(None, &profiles, &dir))
+                {
+                    logging!(
+                        error,
+                        Type::Config,
+                        "Active workspace could not be published: {error:#}"
+                    );
                 }
                 profiles
             }
@@ -269,8 +275,8 @@ impl IProfiles {
             items.push(item.to_owned());
         }
 
-        if became_current && let Ok(profiles_dir) = dirs::app_profiles_dir() {
-            let _ = super::workspace::sync_active_workspace(None, self, &profiles_dir);
+        if became_current {
+            super::workspace::sync_active_workspace(None, self, &dirs::app_profiles_dir()?)?;
         }
 
         Ok(())

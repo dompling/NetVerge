@@ -455,9 +455,8 @@ approved rules on unapproved edits, and compiling active module rewrites to
   assert both line and total size limits before writing; do not relax the
   production parser or skip any script acceptance assertions.
 - 8.8: native module subscriptions, reviewed updates and rollback only.
-  Foreign-format import and conversion, including Surge .sgmodule format
-  matching and INI compatibility, is out of scope for 8.8. Re-open it only as
-  a separate decision after native module semantics are stable.
+  Foreign-format import, conversion and matching are excluded from 8.8,
+  including Surge .sgmodule, Loon, Quantumult X and INI compatibility.
   - 8.8a (Windows development build): Profile Modules → Preview subscription fetches
     one explicitly entered public HTTPS native manifest (direct connection, no
     redirects, 15 s total, 64 KiB). It compares rule and script definitions with the

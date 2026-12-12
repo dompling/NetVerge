@@ -171,12 +171,22 @@ pub async fn delete_profile(index: std::string::String) -> CmdResult {
             let original = candidate.clone();
             let (should_update, plan) = candidate.plan_delete_item(&index)?;
             let guard = if should_update {
+                let suspended = crate::config::workspace::suspend_workspace_modules()?;
                 match CoreManager::global()
                     .update_config_forced_with_profiles(&candidate, &original)
                     .await?
                 {
                     Ok(guard) => Some(guard),
-                    Err(outcome) => return Ok((original, Err(outcome))),
+                    Err(outcome) => {
+                        if suspended {
+                            crate::config::workspace::sync_active_workspace(
+                                None,
+                                &original,
+                                &dirs::app_profiles_dir()?,
+                            )?;
+                        }
+                        return Ok((original, Err(outcome)));
+                    }
                 }
             } else {
                 candidate.save_file().await?;
@@ -196,9 +206,9 @@ pub async fn delete_profile(index: std::string::String) -> CmdResult {
         }
     };
     if should_update {
-        if let Ok(dir) = dirs::app_profiles_dir() {
-            let _ = crate::config::workspace::sync_active_workspace(None, &Config::profiles().await.data_arc(), &dir);
-        }
+        let dir = dirs::app_profiles_dir().with_error_code("PROFILE_DELETE_FAILED")?;
+        crate::config::workspace::sync_active_workspace(None, &Config::profiles().await.data_arc(), &dir)
+            .with_error_code("PROFILE_DELETE_FAILED")?;
         profiles::activate_selected_nodes();
     }
     drop(config_update_guard);
@@ -288,9 +298,9 @@ async fn discard_and_restore(current_profile: Option<&String>) -> CmdResult<()> 
     if let Some(prev_profile) = current_profile {
         restore_previous_profile(prev_profile).await?;
     }
-    if let Ok(dir) = dirs::app_profiles_dir() {
-        let _ = crate::config::workspace::sync_active_workspace(None, &Config::profiles().await.data_arc(), &dir);
-    }
+    let dir = dirs::app_profiles_dir().stringify_err()?;
+    crate::config::workspace::sync_active_workspace(None, &Config::profiles().await.data_arc(), &dir)
+        .stringify_err()?;
     Ok(())
 }
 
@@ -426,6 +436,7 @@ pub async fn patch_profiles_config(profiles: ProfileSelection) -> CmdResult<Vali
     let target_profile = profiles.current.as_ref();
 
     let switch_generation = crate::config::workspace::begin_workspace_switch();
+    crate::config::workspace::suspend_workspace_modules().with_error_code("PROFILE_SWITCH_FAILED")?;
     let previous_profile = Config::profiles().await.data_arc().current.clone();
 
     Config::profiles().await.edit_draft(|d| {

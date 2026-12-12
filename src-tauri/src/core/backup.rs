@@ -338,6 +338,7 @@ async fn archive_profiles_tree(
                 };
                 #[cfg(not(windows))]
                 let file_content = fs::read(&path).await?;
+
                 zip.start_file(rel_path, options)?;
                 zip.write_all(&file_content)?;
             }
@@ -385,18 +386,19 @@ pub async fn create_backup() -> Result<(String, PathBuf), Error> {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::read_windows_profile_for_backup;
-    use std::{fs, io, os::windows::fs::symlink_file, path::PathBuf};
+    use super::{archive_profiles_tree, read_windows_profile_for_backup};
+    use std::{fs, io, io::Read as _, os::windows::fs::symlink_file, path::PathBuf};
+    use zip::write::SimpleFileOptions;
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn backup_reads_regular_profile_but_skips_file_link() -> io::Result<()> {
-        struct Fixture(PathBuf);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
         let directory = std::env::temp_dir().join(format!("netverge-backup-{}", std::process::id()));
         fs::create_dir(&directory)?;
         let fixture = Fixture(directory);
@@ -414,6 +416,30 @@ mod tests {
             Some(b"fixture profile".as_slice())
         );
         assert_eq!(read_windows_profile_for_backup(&linked)?, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn backup_preserves_nested_profiles() -> anyhow::Result<()> {
+        let name = format!("netverge-nested-backup-{}", std::process::id());
+        let directory = std::env::temp_dir().join(name);
+        fs::create_dir(&directory)?;
+        let fixture = Fixture(directory);
+        let profiles = fixture.0.join("profiles");
+        fs::create_dir_all(profiles.join("nested"))?;
+        fs::write(profiles.join("nested/plain.yaml"), b"nested profile")?;
+
+        let archive_path = fixture.0.join("backup.zip");
+        let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path)?);
+        archive_profiles_tree(&mut archive, profiles, SimpleFileOptions::default()).await?;
+        archive.finish()?;
+
+        let mut archive = zip::ZipArchive::new(fs::File::open(archive_path)?)?;
+        let mut content = Vec::new();
+        archive
+            .by_name("profiles/nested/plain.yaml")?
+            .read_to_end(&mut content)?;
+        assert_eq!(content.as_slice(), b"nested profile");
         Ok(())
     }
 }

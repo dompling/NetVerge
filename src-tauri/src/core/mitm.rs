@@ -57,6 +57,7 @@ pub struct MitmPublicCa {
 #[serde(rename_all = "camelCase")]
 pub struct MitmStatus {
     development_requested: bool,
+    module_preview_available: bool,
     state: Health,
     core_generation_current: bool,
     recovery_attempts: u8,
@@ -86,6 +87,7 @@ pub(crate) fn status() -> MitmStatus {
         current,
         development_requested() || route_runtime::requested() || service_requested,
     );
+    status.module_preview_available = module_manager::module_management_available();
     status.service_mode_requested = service_requested.then_some(true);
     status.service_mode_next_start = route_runtime::service_preference();
     status.service_failure = route_runtime::service_failure();
@@ -101,6 +103,7 @@ fn status_from_snapshot(snapshot: &PublicState, current: Option<u64>, developmen
     };
     MitmStatus {
         development_requested,
+        module_preview_available: false,
         state,
         core_generation_current: generation_current,
         recovery_attempts: snapshot.attempts,

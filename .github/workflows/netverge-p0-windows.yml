@@ -1,0 +1,113 @@
+name: NetVerge P0 Windows checks
+
+on:
+  push:
+    branches: [fix/netverge-p0-windows, integration/netverge-completed-windows, feat/native-subscription-review-history]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HUSKY: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  # Keep checkout bytes equal to Git blobs for the IPC generator's byte comparison.
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  windows:
+    name: Windows x64 / ${{ matrix.suite }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [frontend, ipc, storage-state]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.suite != 'frontend'
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+
+      - uses: pnpm/action-setup@v6
+        if: matrix.suite != 'storage-state'
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        if: matrix.suite != 'storage-state'
+        with:
+          node-version: '26.13.1'
+      - name: Install locked frontend dependencies
+        if: matrix.suite != 'storage-state'
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting, lint, types and offline frontend regressions
+        if: matrix.suite == 'frontend'
+        run: |
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+          for file in src/services/mutate.test.ts src/components/layout/service-migration-dialog.test.ts src/store/store-reads.test.ts src/components/mitm/module-subscription-review-history.test.ts; do
+            pnpm test "$file"
+          done
+
+      - name: Supply inert build inputs (no service or app startup)
+        if: matrix.suite != 'frontend'
+        run: |
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+
+      - name: Compare newly generated IPC with the exact push revision
+        if: matrix.suite == 'ipc'
+        run: |
+          pnpm gen:contract --check
+          git diff --exit-code "$GITHUB_SHA" -- src/services/bindings.ts
+
+      - name: Verify each selected ACL and state regression ran and passed
+        if: matrix.suite == 'storage-state'
+        run: |
+          acl=core::owner_identity::windows_owner::ca_storage
+          workspace=config::workspace::publication_tests
+          publication=core::mitm::module_manager::publication::tests
+          cases=(
+            "core::backup::tests::backup_reads_regular_profile_but_skips_file_link"
+            "core::backup::tests::backup_preserves_nested_profiles"
+            "${acl}::tests::private_storage_accepts_inheritance_and_rejects_foreign_access_without_repairing"
+            "${acl}::policy::tests::key_and_directory_reject_every_foreign_allow"
+            "${acl}::policy::tests::parent_may_be_readable_but_not_replaceable_by_another_principal"
+            "${acl}::policy::tests::directory_needs_private_inheritance_for_both_children_and_grandchildren"
+            "${workspace}::cannot_switch_when_previous_profile_cannot_be_cleared"
+            "${workspace}::failed_destination_keeps_previous_profile_inactive"
+            "${publication}::failed_publication_restores_original_or_absent_store"
+            "${publication}::oversized_snapshot_rejected_at_reader_boundary"
+          )
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact --color never --format pretty "${cases[@]}" | tr -d '\r' | tee "$log"
+          # libtest exits 0 if no test names match, so check for every expected pass.
+          for name in "${cases[@]}"; do
+            grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
+          done
+
+      - name: Check Rust formatting
+        if: matrix.suite == 'storage-state'
+        run: cargo fmt --all --check

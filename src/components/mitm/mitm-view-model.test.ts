@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   canManageMitmCertificate,
+  canPreviewMitmSubscription,
   hasMitmIdentityMismatch,
   type MitmSnapshot,
 } from './mitm-view-model'
@@ -10,6 +11,7 @@ const fingerprint = 'a'.repeat(64)
 const snapshot: MitmSnapshot = {
   status: {
     developmentRequested: true,
+    modulePreviewAvailable: false,
     state: 'local_link_healthy',
     coreGenerationCurrent: true,
     recoveryAttempts: 0,
@@ -51,5 +53,15 @@ describe('MITM certificate view', () => {
         status: { ...snapshot.status, caFingerprint: null },
       }),
     ).toBe(false)
+  })
+})
+
+describe('native subscription preview availability', () => {
+  it('requires explicit availability from the backend', () => {
+    expect(canPreviewMitmSubscription(undefined)).toBe(false)
+    expect(canPreviewMitmSubscription(snapshot.status)).toBe(false)
+    expect(canPreviewMitmSubscription({ modulePreviewAvailable: true })).toBe(
+      true,
+    )
   })
 })

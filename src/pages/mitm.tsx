@@ -23,6 +23,7 @@ import {
 } from '@/components/mitm/mitm-config-editor'
 import {
   canManageMitmCertificate,
+  canPreviewMitmSubscription,
   hasMitmIdentityMismatch,
   type MitmSnapshot,
 } from '@/components/mitm/mitm-view-model'
@@ -30,8 +31,13 @@ import {
   MITM_MODULES_KEY,
   ModuleListCard,
 } from '@/components/mitm/module-list-card'
+import {
+  ModuleSubscriptionHistoryButton,
+  ModuleSubscriptionPreviewButton,
+} from '@/components/mitm/module-subscription-preview'
 import { RecentRequests } from '@/components/mitm/recent-requests'
 import { HeaderRuleEditor } from '@/components/mitm/response-rule-editor'
+import { useProfiles } from '@/hooks/use-profiles'
 import {
   exportMitmPublicCa,
   getMitmStatus,
@@ -54,6 +60,14 @@ const MitmPage = () => {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const { mutate: revalidate } = useSWRConfig()
+  const { current: profile, error: profileError } = useProfiles()
+  const previewProfileUid =
+    !profileError &&
+    profile?.uid &&
+    (profile.type === 'local' || profile.type === 'remote') &&
+    profile.file === `${profile.uid}/config.yaml`
+      ? profile.uid
+      : null
   // The route is mounted only while visiting MITM. Never poll native stores.
   const { data, error, isValidating, mutate } = useSWR(
     'netverge-mitm-certificate-status',
@@ -119,6 +133,9 @@ const MitmPage = () => {
     }
   })
   const status = data?.status
+  const previewAvailable = canPreviewMitmSubscription(
+    error ? undefined : status,
+  )
   const servicePending =
     status?.serviceModeNextStart != null &&
     status.serviceModeNextStart !== Boolean(status.serviceModeRequested)
@@ -216,6 +233,35 @@ const MitmPage = () => {
                 }
               >
                 {t('settings.mitm.serviceRestartRequired')}
+              </Alert>
+            )}
+          </Card>
+        )}
+        {previewProfileUid && (
+          <Card variant="outlined" sx={{ p: 2 }}>
+            <Stack
+              direction="row"
+              sx={{ alignItems: 'center', justifyContent: 'space-between' }}
+            >
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                Module subscription
+              </Typography>
+              {previewAvailable ? (
+                <ModuleSubscriptionPreviewButton
+                  key={previewProfileUid}
+                  profileUid={previewProfileUid}
+                />
+              ) : (
+                <ModuleSubscriptionHistoryButton
+                  key={previewProfileUid}
+                  profileUid={previewProfileUid}
+                />
+              )}
+            </Stack>
+            {!previewAvailable && (
+              <Alert severity="info" sx={{ mt: 1 }}>
+                Live subscription preview is unavailable in this build or
+                routing mode. Saved review history is still available.
               </Alert>
             )}
           </Card>
