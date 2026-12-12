@@ -1,4 +1,4 @@
-const historyKey = 'netverge.moduleSubscriptionReviews.v1'
+export const reviewHistoryStorageKey = 'netverge.moduleSubscriptionReviews.v1'
 export const reviewHistoryLimit = 20
 const versionLabel = /^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$/
 const numericVersion = /^(\d{1,4}\.\d{1,4}\.\d{1,4})(?:[-+][A-Za-z0-9.+_-]+)?$/
@@ -50,7 +50,7 @@ function retainedVersion(value: string | null) {
 }
 
 function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
-  const raw = storage.getItem(historyKey)
+  const raw = storage.getItem(reviewHistoryStorageKey)
   if (raw === null) return []
   const records: unknown = JSON.parse(raw)
   if (!Array.isArray(records) || !records.every(isReviewRecord)) {
@@ -99,6 +99,6 @@ export function saveReviewRecord(
       row.approvedSha256 !== record.approvedSha256,
   )
   const next = [record, ...retained].slice(0, reviewHistoryLimit)
-  storage.setItem(historyKey, JSON.stringify(next))
+  storage.setItem(reviewHistoryStorageKey, JSON.stringify(next))
   return next.filter((row) => row.profileUid === profileUid)
 }

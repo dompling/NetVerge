@@ -10,13 +10,14 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 
 import { previewMitmModuleSubscription } from '@/services/cmds'
 
 import {
   readReviewHistory,
   reviewHistoryLimit,
+  reviewHistoryStorageKey,
   saveReviewRecord,
 } from './module-subscription-review-history'
 import { errorDetail } from './rewrite-rule-model'
@@ -153,6 +154,26 @@ function loadHistory(profileUid: string): HistoryState {
   }
 }
 
+function useReviewHistory(profileUid: string) {
+  const [history, setHistory] = useState(() => loadHistory(profileUid))
+
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== reviewHistoryStorageKey) return
+      try {
+        if (event.storageArea !== window.localStorage) return
+      } catch {
+        return
+      }
+      setHistory(loadHistory(profileUid))
+    }
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [profileUid])
+
+  return [history, setHistory] as const
+}
+
 function HistoryDialog({
   profileUid,
   close,
@@ -160,7 +181,7 @@ function HistoryDialog({
   profileUid: string
   close: () => void
 }) {
-  const [history] = useState(() => loadHistory(profileUid))
+  const [history] = useReviewHistory(profileUid)
   return (
     <Dialog open onClose={close} fullWidth maxWidth="md">
       <DialogTitle>Module subscription review history</DialogTitle>
@@ -200,7 +221,7 @@ function PreviewDialog({
   close: () => void
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
-  const [history, setHistory] = useState(() => loadHistory(profileUid))
+  const [history, setHistory] = useReviewHistory(profileUid)
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>(
     'idle',
   )
