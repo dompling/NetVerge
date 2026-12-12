@@ -28,7 +28,7 @@ fn workspace_storage_soak() -> Result<()> {
                 .collect(),
         ),
     };
-    let first = preview_modules_in_dirs(&state, Some("prof-a"), &ws_a, &[])?.modules[0]
+    let first = preview_modules_in_dirs(&state, Some("prof-a"), Some(&ws_a), &[])?.modules[0]
         .content_sha256
         .clone();
     set_module_approval_in_dirs(&state, "prof-a", &ws_a, "com.example.debug", &first, true, &[])?;
