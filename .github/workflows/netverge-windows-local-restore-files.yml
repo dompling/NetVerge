@@ -1,0 +1,75 @@
+name: NetVerge Windows local restore file phase
+
+on:
+  push:
+    branches: [test/windows-local-backup-archive]
+    paths:
+      - .github/workflows/netverge-windows-local-restore-files.yml
+      - scripts-workflow/local-restore-files/**
+
+permissions:
+  contents: read
+
+env:
+  NETVERGE_SOURCE: '9589269114b7f7d498b917048aabc703ce416fcc'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  local-restore-files:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: harness
+          sparse-checkout: scripts-workflow/local-restore-files
+      - uses: actions/checkout@v7
+        with:
+          ref: '9589269114b7f7d498b917048aabc703ce416fcc'
+          persist-credentials: false
+          path: product
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Verify clean source, prepare inert build inputs and append only the test module
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          git diff --exit-code HEAD
+          test "$(git rev-parse HEAD:src-tauri/src/feat/backup.rs)" = '074186a29a0ce3eca48f91745ae2bf7ac4573492'
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+          cat ../harness/scripts-workflow/local-restore-files/restore.rs >> src-tauri/src/feat/backup.rs
+          test "$(git diff --name-only HEAD -- src-tauri/src)" = "src-tauri/src/feat/backup.rs"
+          echo "PASS: attached only test module to exact product $NETVERGE_SOURCE"
+      - name: Type-check local restore regression before linking
+        run: cargo check --locked -p clash-verge --tests --features clippy,netverge-windows-test
+      - name: Verify early rejection and native file restore before the runtime boundary
+        env:
+          NETVERGE_TEST_DISPOSABLE: 'yes'
+        run: |
+          set -euo pipefail
+          name=feat::backup::netverge_local_restore_acceptance::local_restore_file_phase
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact "$name" --nocapture --test-threads 1 --color never --format pretty | tr -d '\r' | tee "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+          grep -Fq 'PASS: missing and empty local archives rejected' "$log"
+          grep -Fq 'PASS: native restore wrote 7 expected files' "$log"
+          grep -Fq 'PASS: dropped native restore future while both write guards remained held; memory stayed fr, disk restored en; no runtime finalization' "$log"
+          grep -Fq 'PASS: disposable restore identity and synthetic backups removed' "$log"
