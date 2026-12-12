@@ -13,7 +13,7 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
-  NETVERGE_SOURCE: 05aefd46e508f2693872c60bd19804258a9576a7
+  NETVERGE_SOURCE: 7364db2fc4d6b8c2701ce8ff68bb2b09b19dbd04
 
 jobs:
   history:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 05aefd46e508f2693872c60bd19804258a9576a7
+          ref: 7364db2fc4d6b8c2701ce8ff68bb2b09b19dbd04
           path: product
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
           pnpm install --frozen-lockfile
-          pnpm exec biome format src/components/mitm/module-subscription-review-history.ts
+          pnpm exec biome format src/components/mitm/module-subscription-review-history.ts src/components/mitm/module-subscription-preview.tsx
           pnpm typecheck
       - name: Exercise local records without starting the app or making requests
         working-directory: product

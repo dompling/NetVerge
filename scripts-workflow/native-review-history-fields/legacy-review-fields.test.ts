@@ -57,3 +57,35 @@ it('drops legacy extra fields only on manual save without losing other profiles'
   ])
   expect(readReviewHistory(storage, 'profile-a')).toHaveLength(2)
 })
+
+it('shares the latest 20 records across profiles without mixing their display', () => {
+  const history = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => history.get(key) ?? null,
+    setItem: (key: string, value: string) => { history.set(key, value) },
+  }
+  const preview = (id: number) => ({
+    version: '1.2.3',
+    manifestSha256: id.toString(16).padStart(64, '0'),
+    approvedSha256: null,
+    changes: [],
+  })
+
+  saveReviewRecord(storage, 'profile-a', preview(0))
+  for (let i = 1; i < 20; i++) {
+    saveReviewRecord(storage, 'profile-b', preview(i))
+  }
+  expect(readReviewHistory(storage, 'profile-a')).toMatchObject([
+    { profileUid: 'profile-a', manifestSha256: preview(0).manifestSha256 },
+  ])
+  const before = readReviewHistory(storage, 'profile-b')
+  expect(before).toHaveLength(19)
+  expect(before.every((row) => row.profileUid === 'profile-b')).toBe(true)
+
+  saveReviewRecord(storage, 'profile-b', preview(20))
+  const after = readReviewHistory(storage, 'profile-b')
+  expect(readReviewHistory(storage, 'profile-a')).toEqual([])
+  expect(after.map((row) => row.manifestSha256)).toEqual(
+    Array.from({ length: 20 }, (_, i) => preview(20 - i).manifestSha256),
+  )
+})
