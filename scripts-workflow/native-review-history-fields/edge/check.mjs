@@ -74,8 +74,13 @@ try {
   })
   const evaluate = (expression) => request('Runtime.evaluate', { expression, returnByValue: true })
   const key = async (name, code, virtualKey) => {
-    const params = { key: name, code, windowsVirtualKeyCode: virtualKey }
-    await request('Input.dispatchKeyEvent', { type: 'keyDown', ...params })
+    const params = {
+      key: name, code, windowsVirtualKeyCode: virtualKey, nativeVirtualKeyCode: virtualKey,
+    }
+    const down = name === ' '
+      ? { type: 'keyDown', text: ' ', unmodifiedText: ' ' }
+      : { type: 'rawKeyDown' }
+    await request('Input.dispatchKeyEvent', { ...params, ...down })
     await request('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
   }
   const focusedSummary = 'document.activeElement?.matches("[role=dialog] details > summary")'
