@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     env:
-      NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
+      NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
       TARGET: aarch64-apple-darwin
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 9589269114b7f7d498b917048aabc703ce416fcc
+          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
           persist-credentials: false
       - name: Assert Apple silicon host and exact product revision
         run: |
