@@ -131,6 +131,26 @@ jobs:
           Set-Content -LiteralPath $cmd -Value $body -NoNewline -Encoding utf8NoBOM
           $body = (Get-Content -LiteralPath $native -Raw) -replace "\r\n", "`n"
           $body = Add-CiMarker $body 'use serde::Serialize;' "use clash_verge_logging::{Type, logging};`nuse serde::Serialize;"
+          $before = '    let dir = mitm_data_dir()?;'
+          $after = @(
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] preview-enter");'
+            '    let dir = mitm_data_dir().map_err(|error| {'
+            '        if error.to_string() == "MITM module management is unavailable" {'
+            '            logging!(info, Type::Cmd, "[NetVerge-CI-Preview] data-dir-not-enabled");'
+            '        } else {'
+            '            logging!(info, Type::Cmd, "[NetVerge-CI-Preview] data-dir-error");'
+            '        }'
+            '        error'
+            '    })?;'
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] data-dir-ok");'
+          ) -join "`n"
+          $body = Add-CiMarker $body $before $after
+          $before = '    let _permit = PREVIEW_SLOT'
+          $after = @(
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] workspace-ok");'
+            '    let _permit = PREVIEW_SLOT'
+          ) -join "`n"
+          $body = Add-CiMarker $body $before $after
           $before = '    let raw = transport::fetch(&source).await?;'
           $after = @(
             '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] fetch-start");'
@@ -232,7 +252,7 @@ jobs:
             $phases = @(
               foreach ($log in $logs) {
                 $data = Get-Content -LiteralPath $log.FullName -Raw
-                foreach ($match in [regex]::Matches([string]$data, '\[NetVerge-CI-Preview\] (status-command|preview-command|fetch-start|fetch-ok|result-ok|result-error)\b')) {
+                foreach ($match in [regex]::Matches([string]$data, '\[NetVerge-CI-Preview\] (status-command|preview-command|preview-enter|data-dir-not-enabled|data-dir-error|data-dir-ok|workspace-ok|fetch-start|fetch-ok|result-ok|result-error)\b')) {
                   $match.Groups[1].Value
                 }
               }
