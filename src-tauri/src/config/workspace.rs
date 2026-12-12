@@ -1,3 +1,4 @@
+use super::IProfiles;
 use crate::utils::help;
 use anyhow::{Context as _, Result, ensure};
 use serde_yaml_ng::Mapping;
@@ -106,6 +107,42 @@ pub(super) async fn read_profile_mapping(profiles_dir: &Path, uid: &str, file: &
     help::read_mapping(&path).await
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveProfileStorage {
+    NoSelection,
+    LegacyFile,
+    WorkspaceFile,
+    Unavailable,
+}
+
+pub(crate) fn inspect_active_profile_storage(
+    profiles: &IProfiles,
+    profiles_dir: Option<&Path>,
+) -> ActiveProfileStorage {
+    use ActiveProfileStorage::*;
+    let Some(uid) = profiles.current.as_deref() else {
+        return NoSelection;
+    };
+    let Some(file) = profiles.get_item(uid).ok().and_then(|item| item.file.as_deref()) else {
+        return Unavailable;
+    };
+    let Some(dir) = profiles_dir else {
+        return Unavailable;
+    };
+    let Ok(path) = resolve_profile_file_in_dir(dir, uid, file) else {
+        return Unavailable;
+    };
+    if !path.is_file() {
+        return Unavailable;
+    }
+    if file.ends_with("/config.yaml") {
+        WorkspaceFile
+    } else {
+        LegacyFile
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +212,56 @@ mod tests {
             "profile workspace file does not match the active profile"
         );
         assert!(!fixture.0.join("Lactive").exists());
+        Ok(())
+    }
+
+    fn selected_profile(file: &str) -> IProfiles {
+        IProfiles {
+            current: Some("Lactive".into()),
+            items: Some(vec![crate::config::PrfItem {
+                uid: Some("Lactive".into()),
+                file: Some(file.into()),
+                ..Default::default()
+            }]),
+        }
+    }
+
+    #[test]
+    fn reports_no_selection_without_a_profiles_directory() {
+        assert_eq!(
+            inspect_active_profile_storage(&IProfiles::default(), None),
+            ActiveProfileStorage::NoSelection
+        );
+    }
+
+    #[test]
+    fn reports_legacy_file_without_reading_its_contents() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fs::write(fixture.0.join("legacy.yaml"), b"not valid YAML: [")?;
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("legacy.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::LegacyFile
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reports_only_owned_existing_workspace_as_available() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fixture.write("Lactive/config.yaml")?;
+        fixture.write("Lother/config.yaml")?;
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("Lactive/config.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::WorkspaceFile
+        );
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("Lother/config.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::Unavailable
+        );
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("missing.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::Unavailable
+        );
         Ok(())
     }
 }
