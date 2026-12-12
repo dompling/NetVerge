@@ -1,4 +1,8 @@
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
@@ -10,7 +14,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useEffect, useId, useState } from 'react'
 
 import { previewMitmModuleSubscription } from '@/services/cmds'
 
@@ -116,6 +120,7 @@ function reviewBaselineLabel(
 }
 
 function ReviewHistory({ history }: { history: HistoryState }) {
+  const historyId = useId()
   if (history.kind === 'unreadable') {
     return (
       <Alert severity="error">Local review history could not be loaded.</Alert>
@@ -141,28 +146,37 @@ function ReviewHistory({ history }: { history: HistoryState }) {
       {records.length === 0 && (
         <Typography>No saved reviews for this profile.</Typography>
       )}
-      {records.map((record) => (
-        <Box
-          component="details"
+      {records.map((record, index) => (
+        <Accordion
           key={`${record.manifestSha256}:${record.approvedSha256}`}
+          disableGutters
+          variant="outlined"
         >
-          <Box component="summary" sx={{ cursor: 'pointer' }}>
-            {record.version ?? 'Version label not saved'} ·{' '}
-            {new Date(record.savedAt).toLocaleString()} ·{' '}
-            {reviewBaselineLabel(record.approvedSha256, baselines)}
-          </Box>
-          <Stack spacing={0.5} sx={{ pl: 2 }}>
-            <Typography variant="caption">{`Manifest SHA256: ${record.manifestSha256}`}</Typography>
-            <Typography variant="caption">
-              {record.approvedSha256
-                ? `Baseline at review time: ${record.approvedSha256}`
-                : 'No approved baseline at review time.'}
-            </Typography>
-            <Typography variant="caption">
-              {`Added: ${record.added} · Changed: ${record.changed} · Removed: ${record.removed}`}
-            </Typography>
-          </Stack>
-        </Box>
+          <AccordionSummary
+            id={`${historyId}-summary-${index}`}
+            aria-controls={`${historyId}-panel-${index}`}
+            expandIcon={<ExpandMoreIcon />}
+          >
+            <span>
+              {record.version ?? 'Version label not saved'} ·{' '}
+              {new Date(record.savedAt).toLocaleString()} ·{' '}
+              {reviewBaselineLabel(record.approvedSha256, baselines)}
+            </span>
+          </AccordionSummary>
+          <AccordionDetails>
+            <Stack spacing={0.5}>
+              <Typography variant="caption">{`Manifest SHA256: ${record.manifestSha256}`}</Typography>
+              <Typography variant="caption">
+                {record.approvedSha256
+                  ? `Baseline at review time: ${record.approvedSha256}`
+                  : 'No approved baseline at review time.'}
+              </Typography>
+              <Typography variant="caption">
+                {`Added: ${record.added} · Changed: ${record.changed} · Removed: ${record.removed}`}
+              </Typography>
+            </Stack>
+          </AccordionDetails>
+        </Accordion>
       ))}
     </Stack>
   )
