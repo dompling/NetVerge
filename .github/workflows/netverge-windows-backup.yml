@@ -1,0 +1,47 @@
+name: NetVerge Windows profile backup check
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - src-tauri/src/core/backup.rs
+      - .github/workflows/netverge-windows-backup.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - name: Supply inert build inputs
+        run: |
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+      - name: Test regular and linked profile inputs
+        run: |
+          set -o pipefail
+          test_name=core::backup::tests::backup_reads_regular_profile_but_skips_file_link
+          cargo test --locked -p clash-verge --lib --features clippy -- \
+            --exact --color never --format pretty "$test_name" | tr -d '\r' | tee backup-test.log
+          grep -Fxq "test $test_name ... ok" backup-test.log
