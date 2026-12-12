@@ -38,7 +38,7 @@ mockIPC((command, args) => {
   calls++
   return {
     id: 'synthetic.fixture',
-    name: 'Synthetic summary',
+    name: calls === 3 ? 'Synthetic retry summary' : 'Synthetic summary',
     version: '1.2.3',
     manifestSha256: candidateHash,
     approvedSha256: null,
@@ -143,8 +143,16 @@ async function test() {
     Storage.prototype.setItem = original
   }
 
-  btn('Fetch preview')!.click()
-  await waitFor(() => calls === 3 && btn('Save review record'), 'same URL preview retried')
+  const submit = () => document.querySelector<HTMLButtonElement>(
+    'button[form="module-subscription-form"]',
+  )
+  await waitFor(() => submit() && !submit()?.disabled, 'retry submit available')
+  submit()!.click()
+  await waitFor(
+    () => contains('Synthetic retry summary') && btn('Save review record'),
+    'fresh same-URL result rendered',
+  )
+  assert(calls === 3, 'same URL issued exactly one new preview')
   assert(!contains(unsaved), 'same URL retry kept the prior failure')
   Storage.prototype.setItem = function () {
     throw new DOMException('Synthetic quota failure', 'QuotaExceededError')
