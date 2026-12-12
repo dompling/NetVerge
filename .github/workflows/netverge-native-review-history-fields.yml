@@ -13,7 +13,7 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
-  NETVERGE_SOURCE: 7364db2fc4d6b8c2701ce8ff68bb2b09b19dbd04
+  NETVERGE_SOURCE: bc7fb3e2f6b67d32d3dcb9a6d469f611875d9d7b
 
 jobs:
   history:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 7364db2fc4d6b8c2701ce8ff68bb2b09b19dbd04
+          ref: bc7fb3e2f6b67d32d3dcb9a6d469f611875d9d7b
           path: product
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -54,3 +54,10 @@ jobs:
           set -euo pipefail
           cp ../fixture/scripts-workflow/native-review-history-fields/legacy-review-fields.test.ts src/components/mitm/
           pnpm exec vitest run --reporter=verbose --color false src/components/mitm/module-subscription-review-history.test.ts src/components/mitm/legacy-review-fields.test.ts
+      - name: Verify empty history, unreadable history and failed save in Edge
+        working-directory: product
+        run: |
+          set -euo pipefail
+          mkdir -p .review-history-ui
+          cp -R ../fixture/scripts-workflow/native-review-history-fields/edge/. .review-history-ui/
+          node .review-history-ui/check.mjs
