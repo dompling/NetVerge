@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  NETVERGE_SOURCE: '9589269114b7f7d498b917048aabc703ce416fcc'
+  NETVERGE_SOURCE: 'd62fd312e3eb2c1798daa38d2d5515f770e4d251'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: '9589269114b7f7d498b917048aabc703ce416fcc'
+          ref: 'd62fd312e3eb2c1798daa38d2d5515f770e4d251'
           path: product
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
