@@ -95,6 +95,23 @@ type HistoryState =
   | { kind: 'loaded'; records: ReturnType<typeof readReviewHistory> }
   | { kind: 'unreadable' }
 
+function reviewBaselineLabel(
+  digest: string | null,
+  baselines: ReadonlySet<string>,
+) {
+  if (digest === null) return 'No approved baseline'
+
+  let length = 8
+  for (const other of baselines) {
+    if (other === digest) continue
+    while (length < digest.length && other.startsWith(digest.slice(0, length))) {
+      length++
+    }
+  }
+  const shortDigest = digest.slice(0, length)
+  return `Baseline: ${shortDigest}${length < digest.length ? '…' : ''}`
+}
+
 function ReviewHistory({ history }: { history: HistoryState }) {
   if (history.kind === 'unreadable') {
     return (
@@ -103,6 +120,10 @@ function ReviewHistory({ history }: { history: HistoryState }) {
   }
 
   const { records } = history
+  const baselines = new Set<string>()
+  for (const { approvedSha256 } of records) {
+    if (approvedSha256 !== null) baselines.add(approvedSha256)
+  }
   return (
     <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
       <Typography variant="subtitle2">Saved review records</Typography>
@@ -124,7 +145,8 @@ function ReviewHistory({ history }: { history: HistoryState }) {
         >
           <Box component="summary" sx={{ cursor: 'pointer' }}>
             {record.version ?? 'Version label not saved'} ·{' '}
-            {new Date(record.savedAt).toLocaleString()}
+            {new Date(record.savedAt).toLocaleString()} ·{' '}
+            {reviewBaselineLabel(record.approvedSha256, baselines)}
           </Box>
           <Stack spacing={0.5} sx={{ pl: 2 }}>
             <Typography variant="caption">{`Manifest SHA256: ${record.manifestSha256}`}</Typography>
