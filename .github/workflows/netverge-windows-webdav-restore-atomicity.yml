@@ -1,0 +1,98 @@
+name: NetVerge Windows offline WebDAV ZIP restore
+
+on:
+  push:
+    branches: [test/windows-webdav-backup-restore-atomicity]
+    paths:
+      - .github/workflows/netverge-windows-webdav-restore-atomicity.yml
+      - scripts-workflow/webdav-restore-atomicity/**
+
+permissions:
+  contents: read
+
+env:
+  NETVERGE_SOURCE: '297239e2c4dcae2ef59da35b6767efb7d97385be'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
+jobs:
+  webdav-restore-atomicity:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: harness
+          sparse-checkout: scripts-workflow/webdav-restore-atomicity
+      - uses: actions/checkout@v7
+        with:
+          ref: '297239e2c4dcae2ef59da35b6767efb7d97385be'
+          persist-credentials: false
+          path: product
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Verify clean source, prepare inert build inputs and append only the test module
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          git diff --exit-code HEAD
+          test "$(git rev-parse HEAD:src-tauri/src/feat/backup.rs)" = 'be5b7fb2d70f5e4c4c210da37f2eafcf601ea355'
+          test "$(git rev-parse HEAD:src-tauri/src/feat/backup/local_restore.rs)" = '16cdb7f9c6c73bb5e2858c0363b0c50e6006c3aa'
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+          cat ../harness/scripts-workflow/webdav-restore-atomicity/restore.rs >> src-tauri/src/feat/backup.rs
+          test "$(git diff --name-only HEAD -- src-tauri/src)" = "src-tauri/src/feat/backup.rs"
+          echo "PASS: attached only test module to exact product $NETVERGE_SOURCE"
+      - name: Type-check all offline WebDAV restore tests before linking
+        run: cargo check --locked -p clash-verge --tests --features clippy,netverge-windows-test
+      - name: Verify exact publication of seven files before runtime effects
+        env:
+          NETVERGE_TEST_DISPOSABLE: 'yes'
+        run: |
+          set -euo pipefail
+          name=feat::backup::offline_webdav_restore::success
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact "$name" --nocapture --test-threads 1 --color never --format pretty | tr -d '\r' | tee "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+          grep -Fq 'PASS: WebDav file phase: exact=7/7 replaced=4 recreated=3 nested_directory=true staging=0' "$log"
+          grep -Fq 'PASS: source=WebDav synthetic_zip=true network=false runtime_apply=false fixture_removed=true' "$log"
+      - name: Require an unchanged home after a busy final file
+        env:
+          NETVERGE_TEST_DISPOSABLE: 'yes'
+        run: |
+          set -euo pipefail
+          name=feat::backup::offline_webdav_restore::rollback
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact "$name" --nocapture --test-threads 1 --color never --format pretty | tr -d '\r' | tee "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+          grep -Fq 'PASS: WebDav late failure: publish_error=32 changed=0/4 created=0/3 new_directories=0 staging=0 whole_home_unchanged=true' "$log"
+          grep -Fq 'PASS: source=WebDav synthetic_zip=true network=false runtime_apply=false fixture_removed=true' "$log"
+      - name: Verify retained originals and retry isolation on secondary I/O failure
+        env:
+          NETVERGE_TEST_DISPOSABLE: 'yes'
+        run: |
+          set -euo pipefail
+          name=feat::backup::offline_webdav_restore::preserve
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact "$name" --nocapture --test-threads 1 --color never --format pretty | tr -d '\r' | tee "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+          grep -Fq 'PASS: WebDav incomplete rollback: publish_error=32 rollback_error=5 originals_byte_exact=2/2 retained_staging=1 retry_error=5 whole_home_unchanged_on_retry=true' "$log"
+          grep -Fq 'PASS: source=WebDav synthetic_zip=true network=false runtime_apply=false fixture_removed=true' "$log"
