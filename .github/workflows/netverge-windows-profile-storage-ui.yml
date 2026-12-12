@@ -10,6 +10,9 @@ permissions:
 
 env:
   HUSKY: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
   NETVERGE_SOURCE: f872b005dd2c948fbcb7ea12f6ed7e16a6aac428
 
 jobs:
@@ -42,6 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          git ls-files --eol -- src/components/profile/profile-storage-status.tsx src/types/generated/i18n-keys.ts
           pnpm install --frozen-lockfile
           pnpm exec biome format src/pages/profiles.tsx src/services/cmds.ts src/components/profile/profile-storage-status.tsx src/locales/{en,zh,zhtw}/profiles.json src/types/generated/i18n-{keys,resources}.ts
           pnpm typecheck
