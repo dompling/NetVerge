@@ -16,7 +16,7 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
-  NETVERGE_SOURCE: d027f3a6cecf6ab60b1ab40180907a20e779ab24
+  NETVERGE_SOURCE: 6d4375e2bcea7ffd48d60e757739d75e0e3b90ff
 
 jobs:
   workspace-ipc:
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d027f3a6cecf6ab60b1ab40180907a20e779ab24
+          ref: 6d4375e2bcea7ffd48d60e757739d75e0e3b90ff
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -68,18 +68,11 @@ jobs:
           for name in "${cases[@]}"; do
             grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
           done
-      - name: Generate the full IPC binding from source
+      - name: Verify committed IPC bindings without rewriting them
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
-          pnpm gen:contract
-          grep -F "get_active_profile_storage" src/services/bindings.ts
-          echo "Generated IPC blob: $(git hash-object --no-filters -- src/services/bindings.ts)"
-          git --no-pager diff --no-ext-diff -- src/services/bindings.ts
           pnpm gen:contract --check
-      - uses: actions/upload-artifact@v7
-        with:
-          name: netverge-profile-storage-generated-bindings
-          path: src/services/bindings.ts
-          if-no-files-found: error
-          retention-days: 3
+          git diff --exit-code HEAD -- src/services/bindings.ts
+          git ls-files --eol -- src/services/bindings.ts
+          echo "Committed IPC bindings match the native contract"
