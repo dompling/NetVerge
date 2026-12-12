@@ -69,12 +69,15 @@ async function open(label: string) {
   btn(label)!.click()
   await waitFor(() => document.querySelector('[role=dialog]'), 'dialog')
 }
-async function fetchSyntheticPreview() {
+function setSource(value: string) {
   const input = document.querySelector<HTMLInputElement>('input[type=url]')!
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-    input, 'https://example.test/synthetic.json',
+    input, value,
   )
   input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+async function fetchSyntheticPreview() {
+  setSource('https://example.test/synthetic.json')
   await waitFor(() => !btn('Fetch preview')?.disabled, 'enabled preview button')
   btn('Fetch preview')!.click()
   await waitFor(() => btn('Save review record'), 'mock preview result')
@@ -139,6 +142,25 @@ async function test() {
   } finally {
     Storage.prototype.setItem = original
   }
+
+  btn('Fetch preview')!.click()
+  await waitFor(() => calls === 3 && btn('Save review record'), 'same URL preview retried')
+  assert(!contains(unsaved), 'same URL retry kept the prior failure')
+  Storage.prototype.setItem = function () {
+    throw new DOMException('Synthetic quota failure', 'QuotaExceededError')
+  }
+  try {
+    btn('Save review record')!.click()
+    await waitFor(() => contains(unsaved), 'save failed again before changing URL')
+    setSource('https://example.test/another.json')
+    await waitFor(() => !contains(unsaved), 'editing URL clears the prior failure')
+    assert(contains(records) && contains('1.0.0'), 'editing URL hid the prior history')
+    assert(!btn('Save review record') && calls === 3, 'editing URL retained a stale preview or requested one')
+    assert(window.localStorage.getItem(key) === previous, 'preview retry or editing URL modified storage')
+  } finally {
+    Storage.prototype.setItem = original
+  }
+  output('PASS: same URL retry and URL edits clear stale save errors and preserve history')
 
   document.body.dataset.done = 'passed'
 }
