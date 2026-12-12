@@ -323,14 +323,13 @@ pub(crate) fn begin_workspace_switch() -> u64 {
 }
 
 /// Stop using the previous profile's modules before the core switches to a new profile.
+// Both guards date to e1f46d91, not the merge. Hold them until publication and the workspace update finish.
+#[allow(clippy::significant_drop_tightening)]
 pub(crate) fn suspend_workspace_modules() -> Result<bool> {
-    // These guards date to e1f46d91, not the merge; keep module publication and active-state update under both locks.
-    #[allow(clippy::significant_drop_tightening)]
     let mut modules = WorkspaceModuleTransition::lock();
     if !modules.enabled() {
         return Ok(false);
     }
-    #[allow(clippy::significant_drop_tightening)]
     let mut active = ACTIVE_WORKSPACE.lock();
     let empty = WorkspaceSnapshot {
         generation: SWITCH_GENERATION.load(Ordering::Acquire),
