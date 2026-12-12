@@ -56,9 +56,16 @@ function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
   if (!Array.isArray(records) || !records.every(isReviewRecord)) {
     throw new Error('Invalid local review history.')
   }
-  return records
-    .slice(0, historyLimit)
-    .map((row) => ({ ...row, version: retainedVersion(row.version) }))
+  return records.slice(0, historyLimit).map((row) => ({
+    profileUid: row.profileUid,
+    version: retainedVersion(row.version),
+    manifestSha256: row.manifestSha256,
+    approvedSha256: row.approvedSha256,
+    savedAt: row.savedAt,
+    added: row.added,
+    changed: row.changed,
+    removed: row.removed,
+  }))
 }
 
 export function readReviewHistory(
