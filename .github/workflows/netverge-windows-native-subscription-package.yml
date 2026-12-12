@@ -19,7 +19,7 @@ env:
   GIT_CONFIG_KEY_1: core.eol
   GIT_CONFIG_VALUE_1: lf
   NODE_OPTIONS: '--max-old-space-size=4096'
-  NETVERGE_SOURCE: 5032801b5052f861561895f4c2cfcfb6c654a46a
+  NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
 
 jobs:
   windows-x64-installer:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 5032801b5052f861561895f4c2cfcfb6c654a46a
+          ref: 9589269114b7f7d498b917048aabc703ce416fcc
           persist-credentials: false
 
       - name: Verify the reviewed source and clean runner
