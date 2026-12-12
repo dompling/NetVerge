@@ -1,0 +1,85 @@
+name: NetVerge Windows profile storage IPC
+
+on:
+  push:
+    branches: [test/windows-profile-storage-ipc]
+    paths: ['.github/workflows/netverge-windows-profile-storage-ipc.yml']
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  NETVERGE_SOURCE: ac56d031da1444d29fad6e11e4f861542d35e259
+
+jobs:
+  workspace-ipc:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ac56d031da1444d29fad6e11e4f861542d35e259
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-profile-storage-ipc
+          workspaces: '. -> target'
+          cache-workspace-crates: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Verify source and supply inert build inputs without starting app
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          cargo fmt --all --check
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/$bin-x86_64-pc-windows-msvc.exe"
+          done
+      - name: Exercise the three storage status classifications
+        run: |
+          set -euo pipefail
+          cases=(
+            config::workspace::tests::reports_no_selection_without_a_profiles_directory
+            config::workspace::tests::reports_legacy_file_without_reading_its_contents
+            config::workspace::tests::reports_only_owned_existing_workspace_as_available
+          )
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy -- --exact --color never --format pretty "${cases[@]}" | tr -d '\r' | tee "$log"
+          for name in "${cases[@]}"; do
+            grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
+          done
+      - name: Generate the full IPC binding from source
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm gen:contract
+          grep -F "get_active_profile_storage" src/services/bindings.ts
+          echo "Generated IPC blob: $(git hash-object --no-filters -- src/services/bindings.ts)"
+          git --no-pager diff --no-ext-diff -- src/services/bindings.ts
+          pnpm gen:contract --check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: netverge-profile-storage-generated-bindings
+          path: src/services/bindings.ts
+          if-no-files-found: error
+          retention-days: 3
