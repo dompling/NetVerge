@@ -92,6 +92,10 @@ export function saveReviewRecord(
   }
   for (const { status } of preview.changes) record[status]++
 
+  if (!isReviewRecord(record)) {
+    throw new Error('Invalid local review record.')
+  }
+
   const retained = readRecords(storage).filter(
     (row) =>
       row.profileUid !== profileUid ||
