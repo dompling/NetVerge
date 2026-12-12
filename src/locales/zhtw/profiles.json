@@ -58,6 +58,15 @@
         "forceRefreshStaleData": "訂閱資料異常，點擊強制重新整理"
       }
     },
+    "storageStatus": {
+      "label": "目前設定檔的儲存方式",
+      "checking": "正在檢查…",
+      "noSelection": "未選擇設定檔",
+      "legacyFile": "舊版平面檔案",
+      "workspaceFile": "設定檔工作區檔案",
+      "unavailable": "儲存空間無法使用",
+      "unknown": "無法檢查儲存狀態"
+    },
     "title": "訂閱"
   },
   "components": {
