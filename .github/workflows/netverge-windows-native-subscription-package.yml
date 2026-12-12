@@ -1,4 +1,4 @@
-name: NetVerge Windows native preview diagnostic
+name: NetVerge Windows ordinary preview availability
 
 on:
   push:
@@ -8,13 +8,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: NetVerge Windows native preview diagnostic-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   HUSKY: '0'
   NODE_OPTIONS: '--max-old-space-size=4096'
-  NETVERGE_SOURCE: b03e002766b0415908c0665a9c2e6fabfafba2e0
+  NETVERGE_SOURCE: 5032801b5052f861561895f4c2cfcfb6c654a46a
 
 jobs:
   windows-x64-installer:
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: b03e002766b0415908c0665a9c2e6fabfafba2e0
+          ref: 5032801b5052f861561895f4c2cfcfb6c654a46a
           persist-credentials: false
 
       - name: Verify the reviewed source and clean runner
@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pnpm test src/components/mitm/module-subscription-review-history.test.ts
+          pnpm test src/components/mitm/module-subscription-review-history.test.ts src/components/mitm/mitm-view-model.test.ts
           cases=(
             core::mitm::module_manager::subscription::tests::preview_reads_only_the_selected_approval_and_never_materializes_references
             core::mitm::module_manager::subscription::tests::preview_diff_sorts_overlapping_entries_and_fields_without_repeating_them
@@ -96,73 +96,12 @@ jobs:
             grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
           done
 
-      - name: Add fixed preview-phase markers only to this diagnostic build
+      - name: Check generated native status bindings
         run: |
-          function Add-CiMarker([string]$Body, [string]$Before, [string]$After) {
-            if ([regex]::Matches($Body, [regex]::Escape($Before)).Count -ne 1) { throw 'Unexpected source while adding diagnostic markers' }
-            return $Body.Replace($Before, $After)
-          }
-          $cmd = 'src-tauri/src/cmd/mitm.rs'
-          $native = 'src-tauri/src/core/mitm/module_manager/subscription.rs'
-          $body = (Get-Content -LiteralPath $cmd -Raw) -replace "\r\n", "`n"
-          $before = "pub fn get_mitm_status() -> MitmStatus {`n    mitm::status()"
-          $after = @(
-            'pub fn get_mitm_status() -> MitmStatus {'
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] status-command");'
-            '    mitm::status()'
-          ) -join "`n"
-          $body = Add-CiMarker $body $before $after
-          $before = @(
-            '    mitm::module_manager::subscription::preview(profile_uid, source)'
-            '        .await'
-            '        .stringify_err()'
-          ) -join "`n"
-          $after = @(
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] preview-command");'
-            '    let result = mitm::module_manager::subscription::preview(profile_uid, source).await;'
-            '    if result.is_ok() {'
-            '        logging!(info, Type::Cmd, "[NetVerge-CI-Preview] result-ok");'
-            '    } else {'
-            '        logging!(info, Type::Cmd, "[NetVerge-CI-Preview] result-error");'
-            '    }'
-            '    result.stringify_err()'
-          ) -join "`n"
-          $body = Add-CiMarker $body $before $after
-          Set-Content -LiteralPath $cmd -Value $body -NoNewline -Encoding utf8NoBOM
-          $body = (Get-Content -LiteralPath $native -Raw) -replace "\r\n", "`n"
-          $body = Add-CiMarker $body 'use serde::Serialize;' "use clash_verge_logging::{Type, logging};`nuse serde::Serialize;"
-          $before = '    let dir = mitm_data_dir()?;'
-          $after = @(
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] preview-enter");'
-            '    let dir = mitm_data_dir().map_err(|error| {'
-            '        if error.to_string() == "MITM module management is unavailable" {'
-            '            logging!(info, Type::Cmd, "[NetVerge-CI-Preview] data-dir-not-enabled");'
-            '        } else {'
-            '            logging!(info, Type::Cmd, "[NetVerge-CI-Preview] data-dir-error");'
-            '        }'
-            '        error'
-            '    })?;'
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] data-dir-ok");'
-          ) -join "`n"
-          $body = Add-CiMarker $body $before $after
-          $before = '    let _permit = PREVIEW_SLOT'
-          $after = @(
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] workspace-ok");'
-            '    let _permit = PREVIEW_SLOT'
-          ) -join "`n"
-          $body = Add-CiMarker $body $before $after
-          $before = '    let raw = transport::fetch(&source).await?;'
-          $after = @(
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] fetch-start");'
-            '    let raw = transport::fetch(&source).await?;'
-            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] fetch-ok");'
-          ) -join "`n"
-          $body = Add-CiMarker $body $before $after
-          Set-Content -LiteralPath $native -Value $body -NoNewline -Encoding utf8NoBOM
-          git diff --check
+          pnpm gen:contract --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build unsigned native diagnostic installer
+      - name: Build ordinary unsigned NSIS test installer
         run: |
           $override = Join-Path $env:RUNNER_TEMP 'netverge-package-smoke.json'
           @{bundle=@{createUpdaterArtifacts=$false}} | ConvertTo-Json -Depth 4 |
@@ -170,14 +109,14 @@ jobs:
           pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis --config $override
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Check that the generated desktop bundle includes both subscription views
+      - name: Check that the generated desktop bundle includes the history-only view
         shell: bash
         run: |
           set -euo pipefail
-          for label in 'Module subscription preview' 'Save review record' 'Saved review records'; do
+          for label in 'Module subscription review history' 'Live subscription preview is unavailable' 'Saved review records'; do
             grep -rFIl --include '*.js' -- "$label" dist/assets
           done
-          echo 'Verified subscription preview and review-history entry points in the embedded frontend build.'
+          echo 'Verified the availability message and history view in the embedded frontend build.'
 
       - name: Verify ordinary install, startup, and uninstall
         run: |
@@ -241,28 +180,8 @@ jobs:
           }
 
           $verify = Join-Path $PWD 'acceptance-harness/scripts-workflow/installed-subscription-review/verify.ps1'
-          $manifest = "https://raw.githubusercontent.com/dompling/NetVerge/$env:GITHUB_SHA/scripts-workflow/installed-subscription-review/manifest.yaml"
-          $checkExit = 1
-          try {
-            powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe -ManifestUrl $manifest
-            $checkExit = $LASTEXITCODE
-          } finally {
-            $logDir = Join-Path $appData 'logs'
-            $logs = @(Get-ChildItem -LiteralPath $logDir -Filter '*.log' -File -ErrorAction SilentlyContinue)
-            $phases = @(
-              foreach ($log in $logs) {
-                $data = Get-Content -LiteralPath $log.FullName -Raw
-                foreach ($match in [regex]::Matches([string]$data, '\[NetVerge-CI-Preview\] (status-command|preview-command|preview-enter|data-dir-not-enabled|data-dir-error|data-dir-ok|workspace-ok|fetch-start|fetch-ok|result-ok|result-error)\b')) {
-                  $match.Groups[1].Value
-                }
-              }
-            )
-            Write-Host "Native diagnostic markers (log files=$($logs.Count)): $($phases -join ', ')"
-            if ($phases -notcontains 'status-command') {
-              Write-Host 'No positive control in native logs; absence of later markers cannot localize the failure.'
-            }
-          }
-          if ($checkExit -ne 0) { throw "Installed read-only preview diagnostic stopped ($checkExit)" }
+          powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe
+          if ($LASTEXITCODE -ne 0) { throw "Installed read-only review acceptance failed ($LASTEXITCODE)" }
 
           $uninstaller = Join-Path $install 'uninstall.exe'
           if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller missing' }
