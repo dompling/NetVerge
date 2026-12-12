@@ -114,13 +114,33 @@ try {
       return { candidates, programmaticFocusReachedSummary, documentFocused: document.hasFocus() }
     })()`)
     console.log('FOCUS INVENTORY: ' + JSON.stringify(inventory))
+    await evaluate(`(() => {
+      window.__keys = []
+      document.addEventListener('keydown', (event) => {
+        // Read the flag after dispatch so later listeners' preventDefault is included.
+        window.__keys.push({
+          key: event.key,
+          code: event.code,
+          get defaultPrevented() { return event.defaultPrevented },
+        })
+      }, true)
+    })()`)
+    console.log('DIALOG DOM ORDER: ' + await evaluate(`JSON.stringify(
+      [...document.querySelectorAll('[role=dialog] :is(summary, button, [tabindex])')]
+        .map((el) => ({ tag: el.tagName, label: el.textContent.trim().slice(0, 90),
+          tabindex: el.getAttribute('tabindex') })),
+    )`))
     const visited = []
     let reached = false
     for (let index = 0; index < 10 && !reached; index++) {
+      const before = await evaluate('document.activeElement?.tagName')
       await key('Tab', 'Tab', 9)
+      const after = await evaluate('document.activeElement?.tagName')
+      console.log('TAB ' + (index + 1) + ' ACTIVE: ' + before + ' -> ' + after)
       reached = await evaluate(focusedSummary)
       visited.push(await evaluate('document.activeElement?.tagName + ":" + (document.activeElement?.textContent?.trim().slice(0, 72) || "")'))
     }
+    console.log('window.__keys: ' + await evaluate('JSON.stringify(window.__keys)'))
     if (!reached) throw new Error('Tab did not reach a summary; focus path: ' + JSON.stringify(visited))
     if (await evaluate(openSummary)) throw new Error('The focused summary was already expanded')
     const label = await evaluate('document.activeElement.textContent')
