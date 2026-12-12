@@ -1,8 +1,9 @@
-name: NetVerge P0 Windows checks
+name: NetVerge P0 Windows checks (pinned integration)
 
 on:
   push:
-    branches: [fix/netverge-p0-windows, integration/netverge-completed-windows, feat/native-subscription-review-history]
+    branches: [test/windows-native-review-history-fields]
+    paths: ['.github/workflows/netverge-p0-windows.yml']
 
 permissions:
   contents: read
@@ -12,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  NETVERGE_SOURCE: b897088f7ee55bc9c65d4cbd4fbdff81d12bc1b7
   HUSKY: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
@@ -33,11 +35,16 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: product
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: b897088f7ee55bc9c65d4cbd4fbdff81d12bc1b7
+          path: product
           persist-credentials: false
+
+      - name: Verify exact integration revision
+        run: test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
 
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.suite != 'frontend'
@@ -48,6 +55,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         if: matrix.suite != 'storage-state'
         with:
+          package_json_file: product/package.json
           run_install: false
       - uses: actions/setup-node@v7
         if: matrix.suite != 'storage-state'
@@ -76,11 +84,11 @@ jobs:
             touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
           done
 
-      - name: Compare newly generated IPC with the exact push revision
+      - name: Compare newly generated IPC with the exact integration revision
         if: matrix.suite == 'ipc'
         run: |
           pnpm gen:contract --check
-          git diff --exit-code "$GITHUB_SHA" -- src/services/bindings.ts
+          git diff --exit-code "$NETVERGE_SOURCE" -- src/services/bindings.ts
 
       - name: Verify each selected ACL and state regression ran and passed
         if: matrix.suite == 'storage-state'
