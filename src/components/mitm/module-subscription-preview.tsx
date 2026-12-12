@@ -16,6 +16,7 @@ import { previewMitmModuleSubscription } from '@/services/cmds'
 
 import {
   readReviewHistory,
+  reviewHistoryLimit,
   saveReviewRecord,
 } from './module-subscription-review-history'
 import { errorDetail } from './rewrite-rule-model'
@@ -100,6 +101,10 @@ function ReviewHistory({
       <Typography variant="caption">
         Historical comparisons only. Saving a record does not approve or apply a
         revision.
+      </Typography>
+      <Typography variant="caption">
+        This view shows the current profile. All profiles share the latest{' '}
+        {reviewHistoryLimit} saved records.
       </Typography>
       {records.length === 0 && (
         <Typography>No saved reviews for this profile.</Typography>

@@ -1,5 +1,5 @@
 const historyKey = 'netverge.moduleSubscriptionReviews.v1'
-const historyLimit = 20
+export const reviewHistoryLimit = 20
 const versionLabel = /^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$/
 const numericVersion = /^(\d{1,4}\.\d{1,4}\.\d{1,4})(?:[-+][A-Za-z0-9.+_-]+)?$/
 const digest = /^[0-9a-f]{64}$/
@@ -56,7 +56,7 @@ function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
   if (!Array.isArray(records) || !records.every(isReviewRecord)) {
     throw new Error('Invalid local review history.')
   }
-  return records.slice(0, historyLimit).map((row) => ({
+  return records.slice(0, reviewHistoryLimit).map((row) => ({
     profileUid: row.profileUid,
     version: retainedVersion(row.version),
     manifestSha256: row.manifestSha256,
@@ -98,7 +98,7 @@ export function saveReviewRecord(
       row.manifestSha256 !== record.manifestSha256 ||
       row.approvedSha256 !== record.approvedSha256,
   )
-  const next = [record, ...retained].slice(0, historyLimit)
+  const next = [record, ...retained].slice(0, reviewHistoryLimit)
   storage.setItem(historyKey, JSON.stringify(next))
   return next.filter((row) => row.profileUid === profileUid)
 }
