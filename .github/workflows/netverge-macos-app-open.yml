@@ -1,0 +1,90 @@
+name: NetVerge macOS arm64 offline Tauri app launch
+on:
+  push:
+    branches: [test/macos-arm64-desktop]
+    paths:
+      - .github/workflows/netverge-macos-app-open.yml
+      - scripts-workflow/macos-app-open/**
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 44
+    env:
+      NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+      QA_ID: org.netverge.ci.start.r${{ github.run_id }}.a${{ github.run_attempt }}
+      TARGET: aarch64-apple-darwin
+      HUSKY: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_INCREMENTAL: '0'
+      NODE_OPTIONS: --max-old-space-size=4096
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: product
+          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: qa
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts-workflow/macos-app-open
+          persist-credentials: false
+      - name: Verify disposable Apple silicon session and product lock
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          echo "HOST_KIND=$HOST_KIND" >> "$GITHUB_ENV"
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$(git -C ../qa rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(stat -f '%u' /dev/console)" = "$(id -u)"
+          launchctl print "gui/$(id -u)" >/dev/null
+          sw_vers
+          printf 'PASS: hosted ARM64 console owner and GUI session, source=%s test=%s\n' "$NETVERGE_SOURCE" "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+          run_install: false
+      - name: Prepare inert core binaries only, no service, endpoints or release keys
+        run: |
+          set -euo pipefail
+          rustc -vV | grep -Fx "host: $TARGET"
+          pnpm install --frozen-lockfile
+          python3 ../qa/scripts-workflow/macos-app-open/verify.py prepare
+      - name: Build the pinned Tauri release-profile app and its actual web frontend
+        run: |
+          set -euo pipefail
+          pnpm exec tauri build --help > "$RUNNER_TEMP/tauri-help.txt"
+          grep -q -- '--no-sign' "$RUNNER_TEMP/tauri-help.txt"
+          pnpm exec tauri build --bundles app --no-sign --target "$TARGET" --config "$RUNNER_TEMP/smoke.json"
+          test -s dist/index.html
+          test -n "$(find dist/assets -type f -name '*.js' -print -quit)"
+          git diff --exit-code HEAD -- src src-tauri/src src-tauri/tauri.conf.json src-tauri/tauri.macos.conf.json Cargo.lock pnpm-lock.yaml
+          python3 ../qa/scripts-workflow/macos-app-open/verify.py bundle
+      - name: Open the real app once via LaunchServices and observe its own window
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 -framework AppKit -framework CoreGraphics ../qa/scripts-workflow/macos-app-open/watch.swift -o "$RUNNER_TEMP/watch"
+          python3 ../qa/scripts-workflow/macos-app-open/verify.py launch
