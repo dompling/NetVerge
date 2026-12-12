@@ -268,6 +268,35 @@ fn parse_webdav_list(xml: &str) -> Result<Vec<ListEntity>, reqwest_dav::Error> {
     multi_status.responses.into_iter().map(ListEntity::try_from).collect()
 }
 
+#[cfg(windows)]
+fn read_windows_profile_for_backup(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::{
+        io::Read as _,
+        os::windows::fs::{MetadataExt as _, OpenOptionsExt as _},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT};
+
+    let is_plain_file = |metadata: &std::fs::Metadata| {
+        metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    };
+
+    if !is_plain_file(&std::fs::symlink_metadata(path)?) {
+        return Ok(None);
+    }
+
+    // Verify and read the same handle without following a replaced final path component.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if !is_plain_file(&file.metadata()?) {
+        return Ok(None);
+    }
+    let mut content = Vec::new();
+    file.read_to_end(&mut content)?;
+    Ok(Some(content))
+}
+
 async fn archive_profiles_tree(
     zip: &mut zip::ZipWriter<std::fs::File>,
     root_dir: PathBuf,
@@ -298,8 +327,18 @@ async fn archive_profiles_tree(
             if meta.is_dir() {
                 stack.push((path, rel_path, depth + 1));
             } else if meta.is_file() {
-                zip.start_file(rel_path, options)?;
+                #[cfg(windows)]
+                let file_content = {
+                    let Some(content) =
+                        AsyncHandler::spawn_blocking(move || read_windows_profile_for_backup(&path)).await??
+                    else {
+                        continue;
+                    };
+                    content
+                };
+                #[cfg(not(windows))]
                 let file_content = fs::read(&path).await?;
+                zip.start_file(rel_path, options)?;
                 zip.write_all(&file_content)?;
             }
         }
@@ -342,4 +381,39 @@ pub async fn create_backup() -> Result<(String, PathBuf), Error> {
     zip.write_all(fs::read(dirs::profiles_path()?).await?.as_slice())?;
     zip.finish()?;
     Ok((zip_file_name, zip_path))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::read_windows_profile_for_backup;
+    use std::{fs, io, os::windows::fs::symlink_file, path::PathBuf};
+
+    #[test]
+    fn backup_reads_regular_profile_but_skips_file_link() -> io::Result<()> {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let directory = std::env::temp_dir().join(format!("netverge-backup-{}", std::process::id()));
+        fs::create_dir(&directory)?;
+        let fixture = Fixture(directory);
+        let profiles = fixture.0.join("profiles");
+        fs::create_dir(&profiles)?;
+        let regular = profiles.join("plain.yaml");
+        let linked = profiles.join("linked.yaml");
+        let outside = fixture.0.join("outside.yaml");
+        fs::write(&regular, b"fixture profile")?;
+        fs::write(&outside, b"outside fixture")?;
+        symlink_file(&outside, &linked)?;
+
+        assert_eq!(
+            read_windows_profile_for_backup(&regular)?.as_deref(),
+            Some(b"fixture profile".as_slice())
+        );
+        assert_eq!(read_windows_profile_for_backup(&linked)?, None);
+        Ok(())
+    }
 }

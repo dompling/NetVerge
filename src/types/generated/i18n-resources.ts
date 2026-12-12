@@ -520,6 +520,15 @@ export interface TranslationResources {
           }
           placeholder: string
         }
+        storageStatus: {
+          checking: string
+          label: string
+          legacyFile: string
+          noSelection: string
+          unavailable: string
+          unknown: string
+          workspaceFile: string
+        }
         title: string
       }
     }

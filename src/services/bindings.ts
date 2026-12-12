@@ -255,6 +255,8 @@ export const commands = {
       'get_network_interfaces_info',
     ),
   getProfiles: () => __TAURI_INVOKE<IProfiles_Serialize>('get_profiles'),
+  getActiveProfileStorage: () =>
+    __TAURI_INVOKE<ActiveProfileStorage>('get_active_profile_storage'),
   enhanceProfiles: () => __TAURI_INVOKE<ValidationOutcome>('enhance_profiles'),
   patchProfilesConfig: (profiles: ProfileSelection_Deserialize) =>
     __TAURI_INVOKE<ValidationOutcome>('patch_profiles_config', { profiles }),
@@ -308,6 +310,12 @@ export const commands = {
 }
 
 /* Types */
+export type ActiveProfileStorage =
+  | 'no_selection'
+  | 'legacy_file'
+  | 'workspace_file'
+  | 'unavailable'
+
 export type AutoProxy = {
   enable: boolean
   url: string
@@ -390,6 +398,7 @@ export type DiscoveredModulePreview_Deserialize = {
   manifestPath: string
   contentSha256: string
   approvedSha256?: string | null
+  /**  Whether a previous approval was retained and can be restored. */
   revertAvailable: boolean
   enabled: boolean
   state: ModuleApprovalState
@@ -411,6 +420,7 @@ export type DiscoveredModulePreview_Serialize = {
   manifestPath: string
   contentSha256: string
   approvedSha256: string | null
+  /**  Whether a previous approval was retained and can be restored. */
   revertAvailable: boolean
   enabled: boolean
   state: ModuleApprovalState

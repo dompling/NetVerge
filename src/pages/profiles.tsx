@@ -34,6 +34,7 @@ import {
 } from '@/components/base'
 import { ProfileItem } from '@/components/profile/profile-item'
 import { ProfileMore } from '@/components/profile/profile-more'
+import { ProfileStorageStatus } from '@/components/profile/profile-storage-status'
 import {
   ProfileViewer,
   type ProfileViewerRef,
@@ -831,6 +832,10 @@ const ProfilePage = () => {
         </Box>
       }
     >
+      <ProfileStorageStatus
+        key={switchTarget ? 'switching' : `profile:${profiles.current ?? ''}`}
+        switching={switchTarget !== null}
+      />
       <Stack
         direction="row"
         spacing={1}
