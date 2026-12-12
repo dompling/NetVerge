@@ -224,6 +224,7 @@ function PreviewDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || !source.trim()) return
+    setSaveError(false)
     setState({ kind: 'loading', source })
     try {
       const preview = await previewMitmModuleSubscription(
@@ -266,9 +267,10 @@ function PreviewDialog({
               disabled={busy}
               autoComplete="off"
               slotProps={{ htmlInput: { maxLength: 4096, spellCheck: false } }}
-              onChange={(event) =>
+              onChange={(event) => {
+                setSaveError(false)
                 setState({ kind: 'idle', source: event.target.value })
-              }
+              }}
               fullWidth
             />
             {state.kind === 'error' && (
