@@ -19,12 +19,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     env:
-      SOURCE: a7e9aea0a16cb4a0b1e8c5872b19794fc45127e5
+      SOURCE: 5bcdbf329ec694f3ee14e3ac4452c1fdd0c2c7c6
       BASE: ff66f206ccfca2659c4e74a3ea52a7b40d7535f6
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: a7e9aea0a16cb4a0b1e8c5872b19794fc45127e5
+          ref: 5bcdbf329ec694f3ee14e3ac4452c1fdd0c2c7c6
           fetch-depth: 3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -40,7 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          git merge-base --is-ancestor "$BASE" "$SOURCE"
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          test "$(git rev-parse HEAD^2)" = "a7e9aea0a16cb4a0b1e8c5872b19794fc45127e5"
           git diff --check "$BASE" "$SOURCE"
           cargo fmt --all --check
       - name: Prepare inert inputs without launching the app or services
