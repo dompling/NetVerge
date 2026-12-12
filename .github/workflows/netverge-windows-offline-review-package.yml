@@ -7,7 +7,7 @@ permissions:
 env:
   HUSKY: '0'
   CARGO_PROFILE_RELEASE_LTO: 'false'
-  NETVERGE_SOURCE: 1c1ac35756d3dac6d36f008ba579637345a33d20
+  NETVERGE_SOURCE: b03e002766b0415908c0665a9c2e6fabfafba2e0
 jobs:
   isolated-offline-package:
     runs-on: windows-latest
@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: 1c1ac35756d3dac6d36f008ba579637345a33d20
+          ref: b03e002766b0415908c0665a9c2e6fabfafba2e0
           path: candidate
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -39,6 +39,8 @@ jobs:
         run: |
           if ((git rev-parse HEAD) -ne $env:NETVERGE_SOURCE) { throw 'Unexpected UI source' }
           pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test src/components/mitm/module-subscription-review-history.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath ../scripts-workflow/offline-review-package/build.mjs -Destination .desktop-review-build-ci.mjs
           $harness = Join-Path $env:RUNNER_TEMP 'netverge-offline-review'
