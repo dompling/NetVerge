@@ -90,11 +90,18 @@ function PreviewResult({ preview }: { preview: Preview }) {
   )
 }
 
-function ReviewHistory({
-  records,
-}: {
-  records: ReturnType<typeof readReviewHistory>
-}) {
+type HistoryState =
+  | { kind: 'loaded'; records: ReturnType<typeof readReviewHistory> }
+  | { kind: 'unreadable' }
+
+function ReviewHistory({ history }: { history: HistoryState }) {
+  if (history.kind === 'unreadable') {
+    return (
+      <Alert severity="error">Local review history could not be loaded.</Alert>
+    )
+  }
+
+  const { records } = history
   return (
     <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
       <Typography variant="subtitle2">Saved review records</Typography>
@@ -135,14 +142,14 @@ function ReviewHistory({
   )
 }
 
-function loadHistory(profileUid: string) {
+function loadHistory(profileUid: string): HistoryState {
   try {
     return {
+      kind: 'loaded',
       records: readReviewHistory(window.localStorage, profileUid),
-      error: false,
     }
   } catch {
-    return { records: [], error: true }
+    return { kind: 'unreadable' }
   }
 }
 
@@ -158,12 +165,7 @@ function HistoryDialog({
     <Dialog open onClose={close} fullWidth maxWidth="md">
       <DialogTitle>Module subscription review history</DialogTitle>
       <DialogContent>
-        {history.error && (
-          <Alert severity="error">
-            Local review history could not be loaded.
-          </Alert>
-        )}
-        <ReviewHistory records={history.records} />
+        <ReviewHistory history={history} />
       </DialogContent>
       <DialogActions>
         <Button onClick={close}>Close review history</Button>
@@ -199,19 +201,21 @@ function PreviewDialog({
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
   const [history, setHistory] = useState(() => loadHistory(profileUid))
+  const [saveError, setSaveError] = useState(false)
   const saveHistory = () => {
     if (state.kind !== 'ready') return
     try {
       setHistory({
+        kind: 'loaded',
         records: saveReviewRecord(
           window.localStorage,
           profileUid,
           state.preview,
         ),
-        error: false,
       })
+      setSaveError(false)
     } catch {
-      setHistory((previous) => ({ ...previous, error: true }))
+      setSaveError(true)
     }
   }
   const { source } = state
@@ -278,12 +282,12 @@ function PreviewDialog({
                 </Button>
               </Stack>
             )}
-            {history.error && (
+            {saveError && (
               <Alert severity="error">
-                Local review history could not be loaded or saved.
+                Local review record could not be saved.
               </Alert>
             )}
-            <ReviewHistory records={history.records} />
+            <ReviewHistory history={history} />
           </Stack>
         </Box>
       </DialogContent>
