@@ -1,0 +1,57 @@
+name: NetVerge Windows profile storage page
+
+on:
+  push:
+    branches: [test/windows-profile-storage-ui]
+    paths: ['.github/workflows/netverge-windows-profile-storage-ui.yml', 'scripts-workflow/profile-storage-ui/**']
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+  NETVERGE_SOURCE: f872b005dd2c948fbcb7ea12f6ed7e16a6aac428
+
+jobs:
+  page:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: f872b005dd2c948fbcb7ea12f6ed7e16a6aac428
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Check exact product, formatting and frontend types
+        working-directory: product
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          pnpm install --frozen-lockfile
+          pnpm exec biome format src/pages/profiles.tsx src/services/cmds.ts src/components/profile/profile-storage-status.tsx src/locales/{en,zh,zhtw}/profiles.json src/types/generated/i18n-{keys,resources}.ts
+          pnpm typecheck
+          pnpm lint
+          node scripts/generate-i18n-keys.mjs
+          git diff --exit-code HEAD -- src/types/generated/i18n-keys.ts src/types/generated/i18n-resources.ts
+      - name: Exercise the status component in Windows Edge
+        working-directory: product
+        run: |
+          set -euo pipefail
+          mkdir -p .profile-storage-ui
+          cp -R ../harness/scripts-workflow/profile-storage-ui/. .profile-storage-ui/
+          node .profile-storage-ui/check.mjs
