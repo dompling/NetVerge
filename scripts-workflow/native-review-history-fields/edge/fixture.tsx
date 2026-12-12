@@ -317,14 +317,31 @@ async function test() {
   assert(JSON.parse(finalHistory).length === 2, 'repeated comparison should not create a third record')
   const beforeHistoryCalls = calls
   await open('Review history')
-  const comparisonDetails = () => [...document.querySelectorAll<HTMLDetailsElement>('[role=dialog] details')]
-  await waitFor(() => comparisonDetails().length === 2, 'two saved comparisons reopened')
+  const summaries = () => [...document.querySelectorAll<HTMLButtonElement>(
+    '[role=dialog] button[aria-expanded][aria-controls]',
+  )]
+  async function expand(button: HTMLButtonElement) {
+    assert(button.getAttribute('aria-expanded') === 'false', 'comparison is not collapsed')
+    button.click()
+    const panel = document.getElementById(button.getAttribute('aria-controls')!)
+    assert(
+      panel && panel.getAttribute('role') === 'region' && panel.getAttribute('aria-labelledby') === button.id,
+      'the comparison button and region are not associated',
+    )
+    await waitFor(() => button.getAttribute('aria-expanded') === 'true' &&
+      getComputedStyle(panel!).visibility === 'visible', 'expanded comparison panel')
+    return panel!.textContent ?? ''
+  }
+  await waitFor(() => summaries().length === 2, 'two saved comparisons reopened')
   for (const { baseline, summary } of comparisons) {
-    const row = comparisonDetails().find((node) =>
-      node.textContent?.includes('Baseline at review time: ' + baseline))
-    assert(row, 'the comparison with its approved baseline is missing')
-    row!.querySelector('summary')!.click()
-    assert(row!.open && row!.textContent?.includes(summary), 'expanded history mixed the comparison counts')
+    const button = summaries().find((node) =>
+      node.textContent?.includes('Baseline: ' + baseline.slice(0, 8)))
+    assert(button, 'the comparison with its approved baseline is missing')
+    const content = await expand(button!)
+    assert(
+      content.includes('Baseline at review time: ' + baseline) && content.includes(summary),
+      'expanded history mixed the comparison counts or baseline',
+    )
   }
   assert(calls === beforeHistoryCalls, 'offline history re-open requested a preview')
   assert(window.localStorage.getItem(key) === finalHistory, 'reading details modified storage')
@@ -345,29 +362,28 @@ async function test() {
   window.localStorage.setItem(key, labelStorage)
   const beforeLabels = calls
   await open('Review history')
-  await waitFor(() => comparisonDetails().length === labelRows.length, 'same-second histories loaded')
+  await waitFor(() => summaries().length === labelRows.length, 'same-second histories loaded')
   for (const { approvedSha256, label, added } of labelRows) {
-    const row = comparisonDetails().find((node) =>
-      node.querySelector('summary')?.textContent?.trim().endsWith(label))
-    assert(row && !row.open, 'the collapsed label is missing or not unique: ' + label)
-    const summary = row!.querySelector('summary')!
+    const matches = summaries().filter((node) => node.textContent?.trim().endsWith(label))
+    assert(matches.length === 1, 'the collapsed label is missing or not unique: ' + label)
+    const summary = matches[0]
     const expected = '1.2.3 · ' + new Date(sameTime).toLocaleString() + ' · ' + label
     assert(summary.textContent?.trim() === expected, 'the version or same displayed second did not match')
-    summary.click()
+    const content = await expand(summary)
     const fullBaseline = approvedSha256
       ? 'Baseline at review time: ' + approvedSha256
       : 'No approved baseline at review time.'
     assert(
-      row!.open && row!.textContent?.includes(fullBaseline) &&
-        row!.textContent?.includes('Added: ' + added + ' · Changed: 0 · Removed: 0'),
-      'expanded history lost the full baseline or its counts',
+      content.includes('Manifest SHA256: ' + candidateHash) && content.includes(fullBaseline) &&
+        content.includes('Added: ' + added + ' · Changed: 0 · Removed: 0'),
+      'expanded history lost the candidate, full baseline or its counts',
     )
   }
   assert(calls === beforeLabels && window.localStorage.getItem(key) === labelStorage, 'reading labels wrote or requested data')
   output('PASS: same-version same-second collapsed labels distinguish colliding baselines and no baseline')
 
   await open('Review history')
-  await waitFor(() => comparisonDetails().length === labelRows.length, 'keyboard review ready')
+  await waitFor(() => summaries().length === labelRows.length, 'keyboard review ready')
   document.body.dataset.keyboard = 'ready'
   await waitFor(() => document.body.dataset.keyboard === 'verified', 'real keyboard input verified')
   assert(calls === beforeLabels && window.localStorage.getItem(key) === labelStorage, 'keyboard review wrote or requested data')

@@ -83,75 +83,36 @@ try {
     await request('Input.dispatchKeyEvent', { ...params, ...down })
     await request('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
   }
-  const focusedSummary = 'document.activeElement?.matches("[role=dialog] details > summary")'
-  const openSummary = focusedSummary + ' && document.activeElement.parentElement.open'
+  const focusedSummary = 'document.activeElement?.matches("[role=dialog] button[aria-controls][aria-expanded]")'
   async function verifyKeyboard() {
     await request('Page.bringToFront', {})
     await request('Emulation.setFocusEmulationEnabled', { enabled: true })
     await sleep(300)
-    const inventory = await evaluate(`(() => {
-      const dialog = document.querySelector('[role=dialog]')
-      const describe = (node) => {
-        const style = getComputedStyle(node)
-        return {
-          tag: node.tagName,
-          label: node.textContent?.trim().slice(0, 100),
-          tabIndex: node.tabIndex,
-          explicitTabIndex: node.getAttribute('tabindex'),
-          visible: node.getClientRects().length > 0 && style.visibility === 'visible',
-          disabled: node.matches(':disabled'),
-        }
-      }
-      const candidates = [...dialog.querySelectorAll(
-        'summary, button, a[href], input, select, textarea, [tabindex], [contenteditable]',
-      )].map(describe)
-      const firstSummary = dialog.querySelector('details > summary')
-      const initial = document.activeElement
-      // This temporary focus probe is diagnostic only and does not count as Tab coverage.
-      firstSummary?.focus()
-      const programmaticFocusReachedSummary = document.activeElement === firstSummary
-      initial instanceof HTMLElement && initial.focus()
-      return { candidates, programmaticFocusReachedSummary, documentFocused: document.hasFocus() }
-    })()`)
-    console.log('FOCUS INVENTORY: ' + JSON.stringify(inventory))
-    await evaluate(`(() => {
-      window.__keys = []
-      document.addEventListener('keydown', (event) => {
-        // Read the flag after dispatch so later listeners' preventDefault is included.
-        window.__keys.push({
-          key: event.key,
-          code: event.code,
-          get defaultPrevented() { return event.defaultPrevented },
-        })
-      }, true)
-    })()`)
-    console.log('DIALOG DOM ORDER: ' + await evaluate(`JSON.stringify(
-      [...document.querySelectorAll('[role=dialog] :is(summary, button, [tabindex])')]
-        .map((el) => ({ tag: el.tagName, label: el.textContent.trim().slice(0, 90),
-          tabindex: el.getAttribute('tabindex') })),
-    )`))
-    const visited = []
     let reached = false
     for (let index = 0; index < 10 && !reached; index++) {
-      const before = await evaluate('document.activeElement?.tagName')
       await key('Tab', 'Tab', 9)
-      const after = await evaluate('document.activeElement?.tagName')
-      console.log('TAB ' + (index + 1) + ' ACTIVE: ' + before + ' -> ' + after)
       reached = await evaluate(focusedSummary)
-      visited.push(await evaluate('document.activeElement?.tagName + ":" + (document.activeElement?.textContent?.trim().slice(0, 72) || "")'))
     }
-    console.log('window.__keys: ' + await evaluate('JSON.stringify(window.__keys)'))
-    if (!reached) throw new Error('Tab did not reach a summary; focus path: ' + JSON.stringify(visited))
-    if (await evaluate(openSummary)) throw new Error('The focused summary was already expanded')
-    const label = await evaluate('document.activeElement.textContent')
-    if (!label.includes('Baseline:')) throw new Error('Focused summary does not identify a baseline')
+    if (!reached) throw new Error('Tab did not reach a saved comparison button')
+    const { id, label, expanded } = await evaluate(`({
+      id: document.activeElement.id,
+      label: document.activeElement.textContent.trim(),
+      expanded: document.activeElement.getAttribute('aria-expanded'),
+    })`)
+    if (!id || !label.includes('Baseline:') || expanded !== 'false') {
+      throw new Error('Tab did not focus a labeled, collapsed comparison')
+    }
+    const sameButton = focusedSummary + ' && document.activeElement.id === ' + JSON.stringify(id)
+    const expandedValue = sameButton + ' && document.activeElement.getAttribute("aria-expanded")'
     await key('Enter', 'Enter', 13)
-    if (!await evaluate(openSummary)) throw new Error('Enter did not expand the focused summary')
-    await key(' ', 'Space', 32)
-    if (!await evaluate(focusedSummary) || await evaluate(openSummary)) {
-      throw new Error('Space did not collapse the history while keeping focus')
+    if (await evaluate(expandedValue) !== 'true') {
+      throw new Error('Enter did not expand the focused comparison or focus moved')
     }
-    if (await evaluate('document.activeElement.textContent') !== label) throw new Error('Keyboard interaction moved focus')
+    await key(' ', 'Space', 32)
+    if (await evaluate(expandedValue) !== 'false') {
+      throw new Error('Space did not collapse the same comparison while keeping focus')
+    }
+    if (await evaluate('document.activeElement.textContent.trim()') !== label) throw new Error('Keyboard interaction changed the label')
     await evaluate('document.body.dataset.keyboard = "verified"')
   }
   for (let i = 0; i < 240; i++) {
