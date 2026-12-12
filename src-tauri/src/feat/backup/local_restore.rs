@@ -136,7 +136,11 @@ pub(super) fn extract(home: &Path, paths: &[PathBuf], unpack: impl FnOnce(&Path)
         Ok(())
     })();
     if !preserve && let Err(err) = fs::remove_dir_all(&scratch) {
-        logging!(warn, Type::Backup, "Failed to clean local restore staging directory: {err:#}");
+        logging!(
+            warn,
+            Type::Backup,
+            "Failed to clean local restore staging directory: {err:#}"
+        );
     }
     result
 }
