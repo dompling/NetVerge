@@ -77,8 +77,10 @@ try {
     const params = {
       key: name, code, windowsVirtualKeyCode: virtualKey, nativeVirtualKeyCode: virtualKey,
     }
-    const down = name === ' '
-      ? { type: 'keyDown', text: ' ', unmodifiedText: ' ' }
+    // Native buttons activate on the carriage-return keypress, not a bare Enter keydown.
+    const text = name === 'Enter' ? '\r' : name === ' ' ? ' ' : ''
+    const down = text
+      ? { type: 'keyDown', text, unmodifiedText: text }
       : { type: 'rawKeyDown' }
     await request('Input.dispatchKeyEvent', { ...params, ...down })
     await request('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
@@ -104,14 +106,19 @@ try {
     }
     const sameButton = focusedSummary + ' && document.activeElement.id === ' + JSON.stringify(id)
     const expandedValue = sameButton + ' && document.activeElement.getAttribute("aria-expanded")'
+    async function expectExpanded(expected, action) {
+      for (let i = 0; i < 25; i++) {
+        const value = await evaluate(expandedValue)
+        if (value === false) throw new Error(action + ' moved focus away from the comparison')
+        if (value === expected) return
+        await sleep(20)
+      }
+      throw new Error(action + ' did not set aria-expanded=' + expected + ' on the focused comparison')
+    }
     await key('Enter', 'Enter', 13)
-    if (await evaluate(expandedValue) !== 'true') {
-      throw new Error('Enter did not expand the focused comparison or focus moved')
-    }
+    await expectExpanded('true', 'Enter')
     await key(' ', 'Space', 32)
-    if (await evaluate(expandedValue) !== 'false') {
-      throw new Error('Space did not collapse the same comparison while keeping focus')
-    }
+    await expectExpanded('false', 'Space')
     if (await evaluate('document.activeElement.textContent.trim()') !== label) throw new Error('Keyboard interaction changed the label')
     await evaluate('document.body.dataset.keyboard = "verified"')
   }
