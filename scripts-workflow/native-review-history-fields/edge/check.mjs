@@ -77,7 +77,7 @@ try {
     if (state.done) {
       const lines = JSON.parse(state.results)
       for (const line of lines) console.log(line)
-      if (state.done !== 'passed' || lines.length !== 3 || !lines.every((line) => line.startsWith('PASS: '))) {
+      if (state.done !== 'passed' || lines.length !== 4 || !lines.every((line) => line.startsWith('PASS: '))) {
         throw new Error('Review history UI acceptance failed')
       }
       process.exitCode = 0

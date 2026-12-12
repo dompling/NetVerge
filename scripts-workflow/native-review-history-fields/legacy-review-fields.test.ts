@@ -89,3 +89,31 @@ it('shares the latest 20 records across profiles without mixing their display', 
     Array.from({ length: 20 }, (_, i) => preview(20 - i).manifestSha256),
   )
 })
+
+it('distinguishes a missing key from a corrupt empty string without overwriting it', () => {
+  let raw: string | null = null
+  const writes: string[] = []
+  const storage = {
+    getItem: () => raw,
+    setItem: (_key: string, text: string) => {
+      writes.push(text)
+      raw = text
+    },
+  }
+  const preview = {
+    version: '1.2.3',
+    manifestSha256: 'a'.repeat(64),
+    approvedSha256: null,
+    changes: [] as const,
+  }
+  expect(readReviewHistory(storage, 'profile-a')).toEqual([])
+  expect(writes).toEqual([])
+  saveReviewRecord(storage, 'profile-a', preview)
+  expect(writes).toHaveLength(1)
+
+  raw = ''
+  expect(() => readReviewHistory(storage, 'profile-a')).toThrow()
+  expect(() => saveReviewRecord(storage, 'profile-a', preview)).toThrow()
+  expect(writes).toHaveLength(1)
+  expect(raw).toBe('')
+})

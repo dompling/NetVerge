@@ -69,6 +69,16 @@ async function open(label: string) {
   btn(label)!.click()
   await waitFor(() => document.querySelector('[role=dialog]'), 'dialog')
 }
+async function fetchSyntheticPreview() {
+  const input = document.querySelector<HTMLInputElement>('input[type=url]')!
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+    input, 'https://example.test/synthetic.json',
+  )
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await waitFor(() => !btn('Fetch preview')?.disabled, 'enabled preview button')
+  btn('Fetch preview')!.click()
+  await waitFor(() => btn('Save review record'), 'mock preview result')
+}
 async function test() {
   window.localStorage.removeItem(key)
   await open('Review history')
@@ -88,6 +98,18 @@ async function test() {
   assert(calls === 0, 'opening history unexpectedly attempted preview')
   output('PASS: both dialogs report unreadable history, with no empty message or storage write')
 
+  window.localStorage.setItem(key, '')
+  await open('Review history')
+  await waitFor(() => contains(unreadable), 'empty string is not missing history')
+  assert(!contains(empty), 'empty string showed a misleading empty state')
+  await open('Preview subscription')
+  await waitFor(() => contains(unreadable), 'preview shows corrupt empty history')
+  await fetchSyntheticPreview()
+  btn('Save review record')!.click()
+  await waitFor(() => contains(unsaved), 'saving rejects corrupt empty history')
+  assert(window.localStorage.getItem(key) === '', 'save overwrote corrupt empty history')
+  output('PASS: an existing empty string is reported as corrupt and never overwritten')
+
   const previous = JSON.stringify([{
     profileUid: 'profile-a', version: '1.0.0', manifestSha256: priorHash,
     approvedSha256: null, savedAt: '2026-01-01T00:00:00.000Z',
@@ -96,14 +118,7 @@ async function test() {
   window.localStorage.setItem(key, previous)
   await open('Preview subscription')
   await waitFor(() => contains('1.0.0'), 'prior saved history')
-  const input = document.querySelector<HTMLInputElement>('input[type=url]')!
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-    input, 'https://example.test/synthetic.json',
-  )
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  await waitFor(() => !btn('Fetch preview')?.disabled, 'enabled preview button')
-  btn('Fetch preview')!.click()
-  await waitFor(() => btn('Save review record'), 'mock preview result')
+  await fetchSyntheticPreview()
 
   const original = Storage.prototype.setItem
   let attempts = 0
@@ -117,7 +132,7 @@ async function test() {
   try {
     btn('Save review record')!.click()
     await waitFor(() => contains(unsaved), 'save failure feedback')
-    assert(attempts === 1 && calls === 1, 'expected one write attempt and one mocked preview')
+    assert(attempts === 1 && calls === 2, 'expected one write attempt and one mocked preview')
     assert(contains(records) && contains('1.0.0') && !contains(unreadable), 'prior loaded list was lost or mislabeled')
     assert(window.localStorage.getItem(key) === previous, 'save failure modified storage')
     output('PASS: failed save keeps the previously loaded list and leaves stored bytes unchanged')
