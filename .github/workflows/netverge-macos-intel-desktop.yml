@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 45
     env:
-      NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+      NETVERGE_SOURCE: 297239e2c4dcae2ef59da35b6767efb7d97385be
       TARGET: x86_64-apple-darwin
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+          ref: 297239e2c4dcae2ef59da35b6767efb7d97385be
           persist-credentials: false
       - name: Assert Intel host and exact product revision
         run: |
