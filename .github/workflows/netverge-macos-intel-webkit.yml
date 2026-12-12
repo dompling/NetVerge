@@ -1,0 +1,174 @@
+name: NetVerge Intel WebKit and macOS 15 AppKit launch probe
+
+on:
+  push:
+    branches: [test/macos-arm64-desktop]
+    paths:
+      - '.github/workflows/netverge-macos-intel-webkit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      HUSKY: '0'
+      NETVERGE_SOURCE: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d62fd312e3eb2c1798daa38d2d5515f770e4d251
+          persist-credentials: false
+          path: product
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: fixture
+          sparse-checkout: scripts-workflow/macos-review-smoke
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: product/package.json
+          run_install: false
+      - name: Check the isolated hosted runner for a logged-in console and visible screens
+        run: |
+          set -euo pipefail
+          sw_vers
+          echo "architecture=$(uname -m)"
+          if test "$(stat -f '%u' /dev/console)" = "$(id -u)"; then
+            echo 'console_owner_matches=true'
+          else
+            echo 'console_owner_matches=false'
+          fi
+          if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            echo 'gui_session=true'
+          else
+            echo 'gui_session=false'
+          fi
+          swift -e 'import AppKit; import ApplicationServices; MainActor.assumeIsolated { let n = NSScreen.screens.count; print("NSScreen.count=\(n) AX_trust_for_swift_probe_only=\(AXIsProcessTrusted())"); if n == 0 { exit(1) } }'
+      - name: Bundle only the pinned review component and test entry
+        working-directory: product
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$(git -C ../fixture rev-parse HEAD)" = "$GITHUB_SHA"
+          for file in build.mjs entry.tsx main.swift; do
+            path="scripts-workflow/macos-review-smoke/$file"
+            case "$file" in
+              build.mjs) expected=55f4559882c4ff2d0b8f2874156a41e2eae083e4 ;;
+              entry.tsx) expected=efa6915921f8f362db1894d2980027a8777f6d45 ;;
+              main.swift) expected=1987520f91067f3f4513cee6e7ec03a0aa3abc76 ;;
+            esac
+            test "$(git -C ../fixture hash-object "$path")" = "$expected"
+          done
+          printf 'PASS: source=%s fixture=20745166 unchanged files=3\n' "$NETVERGE_SOURCE"
+          pnpm install --frozen-lockfile
+          cp -R ../fixture/scripts-workflow/macos-review-smoke .mac-smoke
+          node .mac-smoke/build.mjs
+          git diff --exit-code HEAD -- src src-tauri
+      - name: Exercise local review controls inside an isolated AppKit window
+        working-directory: product
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export NVQA_ID="org.netverge.ci.review.r$GITHUB_RUN_ID.a$GITHUB_RUN_ATTEMPT"
+          bundle="$(mktemp -d "$RUNNER_TEMP/review.XXXXXXXX")/ReviewQA.app/Contents"
+          mkdir -p "$bundle/MacOS"
+          cat > "$bundle/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>$NVQA_ID</string>
+          <key>CFBundleExecutable</key><string>ReviewQA</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleName</key><string>ReviewQA</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>LSUIElement</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint "$bundle/Info.plist"
+          swiftc -swift-version 5 -framework AppKit -framework WebKit .mac-smoke/main.swift -o "$bundle/MacOS/ReviewQA"
+          test "$(lipo -archs "$bundle/MacOS/ReviewQA")" = x86_64
+          "$bundle/MacOS/ReviewQA" "$PWD/.mac-smoke/out/index.html" | tee "$RUNNER_TEMP/review-smoke.log"
+          grep -F "PASS: visible AppKit window; trusted WebKit clicks=4, expanded=1, collapsed=1, closed=1, IPC=0, history unchanged" "$RUNNER_TEMP/review-smoke.log"
+
+  arm64-launchservices-probe:
+    name: macOS 15 Apple silicon LaunchServices window probe only
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - name: Open a disposable AppKit bundle and require its own visible key window
+        shell: bash
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(uname -m)" = arm64
+          sw_vers
+          if test "$(stat -f '%u' /dev/console)" = "$(id -u)"; then echo 'console_owner_matches=true'; else echo 'console_owner_matches=false'; fi
+          if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then echo 'gui_session=true'; else echo 'gui_session=false'; fi
+          root="$(mktemp -d "$RUNNER_TEMP/gui.XXXXXXXX")"
+          app="$root/WindowProbe.app"
+          id="org.netverge.ci.window.r$GITHUB_RUN_ID.a$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$app/Contents/MacOS"
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>$id</string>
+          <key>CFBundleExecutable</key><string>WindowProbe</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleName</key><string>WindowProbe</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>LSUIElement</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint "$app/Contents/Info.plist"
+          cat > "$root/main.swift" <<'SWIFT'
+          import AppKit
+          import ApplicationServices
+          MainActor.assumeIsolated {
+              guard CommandLine.arguments.count == 3, Bundle.main.bundleURL.pathExtension == "app",
+                    Bundle.main.bundleIdentifier == CommandLine.arguments[1] else { exit(2) }
+              let app = NSApplication.shared
+              app.setActivationPolicy(.accessory)
+              let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 160),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+              window.title = CommandLine.arguments[1]
+              DispatchQueue.main.async {
+                  window.center()
+                  window.makeKeyAndOrderFront(nil)
+                  app.activate(ignoringOtherApps: true)
+              }
+              DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                  let ok = !NSScreen.screens.isEmpty && window.screen != nil && window.isKeyWindow
+                      && window.isVisible && window.occlusionState.contains(.visible)
+                  let result = (ok ? "PASS" : "FAIL") + ": LaunchServices app=\(window.title) displays=\(NSScreen.screens.count) key=\(window.isKeyWindow) visible=\(window.isVisible) on_screen=\(window.occlusionState.contains(.visible)) AX_trust_for_probe_only=\(AXIsProcessTrusted())"
+                  do { try result.write(toFile: CommandLine.arguments[2], atomically: true, encoding: .utf8) }
+                  catch { exit(3) }
+                  window.orderOut(nil)
+                  exit(ok ? 0 : 1)
+              }
+              app.run()
+          }
+          SWIFT
+          swiftc -swift-version 5 -framework AppKit -framework ApplicationServices "$root/main.swift" -o "$app/Contents/MacOS/WindowProbe"
+          test "$(lipo -archs "$app/Contents/MacOS/WindowProbe")" = arm64
+          /usr/bin/open -n -W "$app" --args "$id" "$root/result.txt"
+          test -s "$root/result.txt"
+          cat "$root/result.txt"; echo
+          grep -Fq "PASS: LaunchServices app=$id " "$root/result.txt"
