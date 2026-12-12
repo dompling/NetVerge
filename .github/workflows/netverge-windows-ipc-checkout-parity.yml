@@ -1,0 +1,51 @@
+name: NetVerge Windows IPC checkout parity
+
+on:
+  push:
+    branches: [fix/windows-ipc-binding-lf]
+    paths: ['.github/workflows/netverge-windows-ipc-checkout-parity.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  byte-exact-checkout:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    env:
+      BASE: 13a4f05cff89e185c44756f14e6fb0815682d7de
+      CANDIDATE: ff66f206ccfca2659c4e74a3ea52a7b40d7535f6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compare raw binding bytes under a CRLF checkout preference
+        shell: pwsh
+        run: |
+          $binding = 'src/services/bindings.ts'
+          if ((git rev-parse 'HEAD^').Trim() -ne $env:CANDIDATE) { throw 'Unexpected source parent' }
+          $changed = @(git diff --name-only $env:BASE $env:CANDIDATE)
+          if ($changed.Count -ne 1 -or $changed[0] -cne '.gitattributes') { throw 'Product scope is not exactly .gitattributes' }
+
+          $before = Join-Path $env:RUNNER_TEMP 'ipc-checkout-before'
+          $after = Join-Path $env:RUNNER_TEMP 'ipc-checkout-after'
+          git -c core.autocrlf=true -c core.eol=crlf worktree add --detach $before $env:BASE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -c core.autocrlf=true -c core.eol=crlf worktree add --detach $after $env:CANDIDATE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expected = (git -C $before rev-parse "HEAD:$binding").Trim()
+          $candidateBlob = (git -C $after rev-parse "HEAD:$binding").Trim()
+          $beforeRaw = (git -C $before hash-object --no-filters -- $binding).Trim()
+          $afterRaw = (git -C $after hash-object --no-filters -- $binding).Trim()
+          $baselineEol = git -C $before ls-files --eol -- $binding
+          $candidateEol = git -C $after ls-files --eol -- $binding
+          $attribute = git -C $after check-attr eol -- $binding
+          Write-Host "Baseline: $baselineEol (raw=$beforeRaw)"
+          Write-Host "Candidate: $candidateEol (raw=$afterRaw; committed=$candidateBlob)"
+          if ($expected -ne $candidateBlob) { throw 'Binding content changed in Git' }
+          if ($beforeRaw -eq $expected -or $baselineEol -notmatch 'w/crlf') { throw 'CRLF baseline not reproduced' }
+          if ($afterRaw -ne $candidateBlob -or $candidateEol -notmatch 'w/lf' -or $attribute -notmatch 'eol: lf$') {
+            throw 'File-specific LF policy did not preserve binding bytes'
+          }
+          Write-Host 'PASS: only the binding checkout policy changed; candidate bytes match the unchanged Git blob.'
