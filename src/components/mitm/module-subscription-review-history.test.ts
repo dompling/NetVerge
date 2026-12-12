@@ -75,6 +75,42 @@ describe('native module subscription review history', () => {
     ])
   })
 
+  it('keeps only the numeric core of a version label', () => {
+    const storage = localStorageFixture()
+    saveReviewRecord(storage, 'profile-a', {
+      ...preview,
+      version: '1.2.3-rc.account-4827+build-947',
+    })
+    saveReviewRecord(storage, 'profile-b', {
+      ...preview,
+      version: 'customer-938',
+    })
+    expect(storage.getItem()).not.toMatch(/account|customer|build/)
+    expect(readReviewHistory(storage, 'profile-a')).toMatchObject([
+      { version: '1.2.3', manifestSha256: candidate, changed: 2 },
+    ])
+    expect(readReviewHistory(storage, 'profile-b')).toMatchObject([
+      { version: null, manifestSha256: candidate, changed: 2 },
+    ])
+  })
+
+  it('hides legacy label suffixes and removes them on the next explicit save', () => {
+    const storage = localStorageFixture()
+    const [first] = saveReviewRecord(storage, 'profile-a', preview)
+    const legacy = JSON.stringify([{ ...first, version: '1.2.3+account-4827' }])
+    storage.setItem('', legacy)
+    expect(readReviewHistory(storage, 'profile-a')).toMatchObject([
+      { version: '1.2.3', approvedSha256: baseline },
+    ])
+    expect(storage.getItem()).toBe(legacy)
+
+    saveReviewRecord(storage, 'profile-b', preview)
+    expect(storage.getItem()).not.toContain('account-4827')
+    expect(readReviewHistory(storage, 'profile-a')).toMatchObject([
+      { version: '1.2.3', approvedSha256: baseline },
+    ])
+  })
+
   it('bounds retained records and keeps the newest comparisons', () => {
     const storage = localStorageFixture()
     for (let i = 0; i < 22; i++) {

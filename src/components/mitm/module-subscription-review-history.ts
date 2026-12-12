@@ -1,6 +1,7 @@
 const historyKey = 'netverge.moduleSubscriptionReviews.v1'
 const historyLimit = 20
 const versionLabel = /^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$/
+const numericVersion = /^(\d{1,4}\.\d{1,4}\.\d{1,4})(?:[-+][A-Za-z0-9.+_-]+)?$/
 const digest = /^[0-9a-f]{64}$/
 
 type PreviewSummary = {
@@ -42,6 +43,12 @@ function isReviewRecord(value: unknown): value is ReviewRecord {
   )
 }
 
+function retainedVersion(value: string | null) {
+  return value && versionLabel.test(value)
+    ? (numericVersion.exec(value)?.[1] ?? null)
+    : null
+}
+
 function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
   const raw = storage.getItem(historyKey)
   if (!raw) return []
@@ -49,7 +56,9 @@ function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
   if (!Array.isArray(records) || !records.every(isReviewRecord)) {
     throw new Error('Invalid local review history.')
   }
-  return records.slice(0, historyLimit)
+  return records
+    .slice(0, historyLimit)
+    .map((row) => ({ ...row, version: retainedVersion(row.version) }))
 }
 
 export function readReviewHistory(
@@ -66,7 +75,7 @@ export function saveReviewRecord(
 ) {
   const record: ReviewRecord = {
     profileUid,
-    version: versionLabel.test(preview.version) ? preview.version : null,
+    version: retainedVersion(preview.version),
     manifestSha256: preview.manifestSha256,
     approvedSha256: preview.approvedSha256,
     savedAt: new Date().toISOString(),
