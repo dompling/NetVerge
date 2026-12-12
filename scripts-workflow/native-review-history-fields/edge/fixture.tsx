@@ -9,6 +9,7 @@ import {
 const key = 'netverge.moduleSubscriptionReviews.v1'
 const empty = 'No saved reviews for this profile.'
 const unreadable = 'Local review history could not be loaded.'
+const saved = 'Review record saved locally. No revision was approved or applied.'
 const unsaved = 'Local review record could not be saved.'
 const records = 'Saved review records'
 const priorHash = 'a'.repeat(64)
@@ -135,6 +136,7 @@ async function test() {
   try {
     btn('Save review record')!.click()
     await waitFor(() => contains(unsaved), 'save failure feedback')
+    assert(!contains(saved), 'save failure showed a success message')
     assert(attempts === 1 && calls === 2, 'expected one write attempt and one mocked preview')
     assert(contains(records) && contains('1.0.0') && !contains(unreadable), 'prior loaded list was lost or mislabeled')
     assert(window.localStorage.getItem(key) === previous, 'save failure modified storage')
@@ -169,6 +171,36 @@ async function test() {
     Storage.prototype.setItem = original
   }
   output('PASS: same URL retry and URL edits clear stale save errors and preserve history')
+
+  await fetchSyntheticPreview()
+  assert(!contains(saved), 'preview alone showed save confirmation')
+  assert(window.localStorage.getItem(key) === previous, 'preview saved automatically')
+  btn('Save review record')!.click()
+  await waitFor(() => contains(saved), 'explicit local save confirmation')
+  assert(!contains(unsaved), 'successful save left an error on screen')
+  const firstSave = window.localStorage.getItem(key)!
+  const rows = JSON.parse(firstSave)
+  assert(rows.length === 2, 'save did not preserve previous history')
+  assert(
+    rows[0].manifestSha256 === candidateHash &&
+      rows[0].approvedSha256 === null,
+    'saved comparison changed the approved baseline',
+  )
+  btn('Save review record')!.click()
+  const afterRepeat = window.localStorage.getItem(key)!
+  assert(
+    JSON.parse(afterRepeat).filter((row: { manifestSha256: string }) =>
+      row.manifestSha256 === candidateHash).length === 1,
+    'repeated save duplicated the same comparison',
+  )
+  setSource('https://example.test/other.json')
+  await waitFor(() => !contains(saved), 'editing clears success feedback')
+  assert(window.localStorage.getItem(key) === afterRepeat, 'editing changed saved bytes')
+  const priorCalls = calls
+  await open('Review history')
+  await waitFor(() => contains('1.2.3'), 'saved record reopens in offline history')
+  assert(calls === priorCalls && !contains(saved), 'history reopened with a request or stale toast')
+  output('PASS: only a successful manual save confirms locally, deduplicates and reopens without approval')
 
   document.body.dataset.done = 'passed'
 }
