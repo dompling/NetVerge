@@ -201,7 +201,9 @@ function PreviewDialog({
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
   const [history, setHistory] = useState(() => loadHistory(profileUid))
-  const [saveError, setSaveError] = useState(false)
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>(
+    'idle',
+  )
   const saveHistory = () => {
     if (state.kind !== 'ready') return
     try {
@@ -213,9 +215,9 @@ function PreviewDialog({
           state.preview,
         ),
       })
-      setSaveError(false)
+      setSaveStatus('saved')
     } catch {
-      setSaveError(true)
+      setSaveStatus('error')
     }
   }
   const { source } = state
@@ -224,7 +226,7 @@ function PreviewDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || !source.trim()) return
-    setSaveError(false)
+    setSaveStatus('idle')
     setState({ kind: 'loading', source })
     try {
       const preview = await previewMitmModuleSubscription(
@@ -268,7 +270,7 @@ function PreviewDialog({
               autoComplete="off"
               slotProps={{ htmlInput: { maxLength: 4096, spellCheck: false } }}
               onChange={(event) => {
-                setSaveError(false)
+                setSaveStatus('idle')
                 setState({ kind: 'idle', source: event.target.value })
               }}
               fullWidth
@@ -284,7 +286,13 @@ function PreviewDialog({
                 </Button>
               </Stack>
             )}
-            {saveError && (
+            {saveStatus === 'saved' && (
+              <Alert severity="success" role="status">
+                Review record saved locally. No revision was approved or
+                applied.
+              </Alert>
+            )}
+            {saveStatus === 'error' && (
               <Alert severity="error">
                 Local review record could not be saved.
               </Alert>
