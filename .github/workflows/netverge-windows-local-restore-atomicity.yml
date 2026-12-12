@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  NETVERGE_SOURCE: '2af546958fb65a5770df5968901a93d512da4838'
+  NETVERGE_SOURCE: 'd62fd312e3eb2c1798daa38d2d5515f770e4d251'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
@@ -36,7 +36,7 @@ jobs:
           sparse-checkout: scripts-workflow/local-restore-atomicity
       - uses: actions/checkout@v7
         with:
-          ref: '2af546958fb65a5770df5968901a93d512da4838'
+          ref: 'd62fd312e3eb2c1798daa38d2d5515f770e4d251'
           persist-credentials: false
           path: product
       - uses: dtolnay/rust-toolchain@stable
