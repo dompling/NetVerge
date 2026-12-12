@@ -84,6 +84,31 @@ try {
     await request('Page.bringToFront', {})
     await request('Emulation.setFocusEmulationEnabled', { enabled: true })
     await sleep(300)
+    const inventory = await evaluate(`(() => {
+      const dialog = document.querySelector('[role=dialog]')
+      const describe = (node) => {
+        const style = getComputedStyle(node)
+        return {
+          tag: node.tagName,
+          label: node.textContent?.trim().slice(0, 100),
+          tabIndex: node.tabIndex,
+          explicitTabIndex: node.getAttribute('tabindex'),
+          visible: node.getClientRects().length > 0 && style.visibility === 'visible',
+          disabled: node.matches(':disabled'),
+        }
+      }
+      const candidates = [...dialog.querySelectorAll(
+        'summary, button, a[href], input, select, textarea, [tabindex], [contenteditable]',
+      )].map(describe)
+      const firstSummary = dialog.querySelector('details > summary')
+      const initial = document.activeElement
+      // This temporary focus probe is diagnostic only and does not count as Tab coverage.
+      firstSummary?.focus()
+      const programmaticFocusReachedSummary = document.activeElement === firstSummary
+      initial instanceof HTMLElement && initial.focus()
+      return { candidates, programmaticFocusReachedSummary, documentFocused: document.hasFocus() }
+    })()`)
+    console.log('FOCUS INVENTORY: ' + JSON.stringify(inventory))
     const visited = []
     let reached = false
     for (let index = 0; index < 10 && !reached; index++) {
