@@ -61,7 +61,7 @@ function readRecords(storage: Pick<Storage, 'getItem'>): ReviewRecord[] {
     version: retainedVersion(row.version),
     manifestSha256: row.manifestSha256,
     approvedSha256: row.approvedSha256,
-    savedAt: row.savedAt,
+    savedAt: new Date(row.savedAt).toISOString(),
     added: row.added,
     changed: row.changed,
     removed: row.removed,
