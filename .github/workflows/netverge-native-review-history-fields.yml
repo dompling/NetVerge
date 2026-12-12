@@ -13,7 +13,7 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: 'false'
-  NETVERGE_SOURCE: 7102002c45c2f2af4eb97c5ffa83fcb6a4e75966
+  NETVERGE_SOURCE: b8c68ed78d4dcb10b5b04613bbc79c03b145a574
 
 jobs:
   history:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 7102002c45c2f2af4eb97c5ffa83fcb6a4e75966
+          ref: b8c68ed78d4dcb10b5b04613bbc79c03b145a574
           path: product
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           cp ../fixture/scripts-workflow/native-review-history-fields/legacy-review-fields.test.ts src/components/mitm/
           pnpm exec vitest run --reporter=verbose --color false src/components/mitm/module-subscription-review-history.test.ts src/components/mitm/legacy-review-fields.test.ts
-      - name: Verify local review history, save validation and storage refresh in Edge
+      - name: Verify local review history, baseline labels and save behavior in Edge
         working-directory: product
         run: |
           set -euo pipefail

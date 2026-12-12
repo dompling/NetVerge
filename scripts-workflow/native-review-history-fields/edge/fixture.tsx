@@ -330,6 +330,42 @@ async function test() {
   assert(window.localStorage.getItem(key) === finalHistory, 'reading details modified storage')
   output('PASS: same candidate with two baselines reopens as two distinct comparisons with the right counts')
 
+  const sameTime = '2026-01-01T00:00:00.000Z'
+  const collidingPrefix = 'abcdef12'
+  const labelRows = [
+    { approvedSha256: collidingPrefix + '3'.repeat(56), label: 'Baseline: abcdef123…', added: 1 },
+    { approvedSha256: collidingPrefix + '4'.repeat(56), label: 'Baseline: abcdef124…', added: 2 },
+    { approvedSha256: '5'.repeat(64), label: 'Baseline: 55555555…', added: 3 },
+    { approvedSha256: null, label: 'No approved baseline', added: 4 },
+  ]
+  const labelStorage = JSON.stringify(labelRows.map(({ approvedSha256, added }) => ({
+    profileUid: 'profile-a', version: '1.2.3', manifestSha256: candidateHash,
+    approvedSha256, savedAt: sameTime, added, changed: 0, removed: 0,
+  })))
+  window.localStorage.setItem(key, labelStorage)
+  const beforeLabels = calls
+  await open('Review history')
+  await waitFor(() => comparisonDetails().length === labelRows.length, 'same-second histories loaded')
+  for (const { approvedSha256, label, added } of labelRows) {
+    const row = comparisonDetails().find((node) =>
+      node.querySelector('summary')?.textContent?.trim().endsWith(label))
+    assert(row && !row.open, 'the collapsed label is missing or not unique: ' + label)
+    const summary = row!.querySelector('summary')!
+    const expected = '1.2.3 · ' + new Date(sameTime).toLocaleString() + ' · ' + label
+    assert(summary.textContent?.trim() === expected, 'the version or same displayed second did not match')
+    summary.click()
+    const fullBaseline = approvedSha256
+      ? 'Baseline at review time: ' + approvedSha256
+      : 'No approved baseline at review time.'
+    assert(
+      row!.open && row!.textContent?.includes(fullBaseline) &&
+        row!.textContent?.includes('Added: ' + added + ' · Changed: 0 · Removed: 0'),
+      'expanded history lost the full baseline or its counts',
+    )
+  }
+  assert(calls === beforeLabels && window.localStorage.getItem(key) === labelStorage, 'reading labels wrote or requested data')
+  output('PASS: same-version same-second collapsed labels distinguish colliding baselines and no baseline')
+
   document.body.dataset.done = 'passed'
 }
 
