@@ -31,6 +31,8 @@ function mount() {
 }
 
 let calls = 0
+let candidateDigest = candidateHash
+let approvedDigest: string | null = null
 mockIPC((command, args) => {
   if (command !== 'preview_mitm_module_subscription' ||
       args?.source !== 'https://example.test/synthetic.json') {
@@ -41,8 +43,8 @@ mockIPC((command, args) => {
     id: 'synthetic.fixture',
     name: calls === 3 ? 'Synthetic retry summary' : 'Synthetic summary',
     version: '1.2.3',
-    manifestSha256: candidateHash,
-    approvedSha256: null,
+    manifestSha256: candidateDigest,
+    approvedSha256: approvedDigest,
     proposedHostnames: [],
     changes: [],
     unverifiedAssets: [],
@@ -276,6 +278,20 @@ async function test() {
   } finally {
     frame.remove()
   }
+
+  for (const badField of ['candidate', 'approved']) {
+    candidateDigest = badField === 'candidate' ? 'invalid-digest' : candidateHash
+    approvedDigest = badField === 'approved' ? 'invalid-digest' : null
+    window.localStorage.setItem(key, previous)
+    await open('Preview subscription')
+    await waitFor(() => contains('1.0.0'), 'prior history before invalid save')
+    await fetchSyntheticPreview()
+    btn('Save review record')!.click()
+    await waitFor(() => contains(unsaved), 'invalid ' + badField + ' digest rejected')
+    assert(!contains(saved) && contains('1.0.0'), 'invalid digest confirmed or hid prior history')
+    assert(window.localStorage.getItem(key) === previous, 'invalid digest changed stored bytes')
+  }
+  output('PASS: invalid candidate and approved digests cannot overwrite local history or show save confirmation')
 
   document.body.dataset.done = 'passed'
 }

@@ -117,3 +117,33 @@ it('distinguishes a missing key from a corrupt empty string without overwriting 
   expect(writes).toHaveLength(1)
   expect(raw).toBe('')
 })
+
+it.each(['manifestSha256', 'approvedSha256'] as const)(
+  'refuses an invalid %s before writing any history',
+  (field) => {
+    let raw: string | null = null
+    let writes = 0
+    const storage = {
+      getItem: () => raw,
+      setItem: (_key: string, value: string) => {
+        raw = value
+        writes++
+      },
+    }
+    const valid = {
+      version: '1.2.3',
+      manifestSha256: 'a'.repeat(64),
+      approvedSha256: null,
+      changes: [] as const,
+    }
+    saveReviewRecord(storage, 'profile-a', valid)
+    const original = raw
+    expect(() => saveReviewRecord(storage, 'profile-a', {
+      ...valid,
+      [field]: 'not-a-digest',
+    })).toThrow('Invalid local review record.')
+    expect(writes).toBe(1)
+    expect(raw).toBe(original)
+    expect(readReviewHistory(storage, 'profile-a')).toHaveLength(1)
+  },
+)
