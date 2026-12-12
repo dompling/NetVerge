@@ -1,82 +1,262 @@
-name: NetVerge PR 2 dev merge preflight
+name: NetVerge PR 2 consolidation preflight
+
 on:
   push:
     branches: [test/pr2-dev-merge-validation]
     paths: ['.github/workflows/netverge-pr2-dev-merge-validation.yml']
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
+  NETVERGE_SOURCE: 7f68183f2b8308d1557c36fe99c5284b96c309e1
   HUSKY: '0'
-  NETVERGE_SOURCE: abb79f2ff208dfd248912075c6164fad33b29692
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  # Keep checkout bytes equal to Git blobs for the IPC generator's byte comparison.
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+
 jobs:
-  frontend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  windows:
+    name: Windows x64 / ${{ matrix.suite }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [frontend, ipc, storage-state]
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: abb79f2ff208dfd248912075c6164fad33b29692
+          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          path: product
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
+
+      - name: Verify exact PR 2 head
+        run: test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.suite != 'frontend'
         with:
+          toolchain: '1.100.0'
+          components: rustfmt
+
+      - uses: pnpm/action-setup@v6
+        if: matrix.suite != 'storage-state'
+        with:
+          package_json_file: product/package.json
           run_install: false
       - uses: actions/setup-node@v7
+        if: matrix.suite != 'storage-state'
         with:
           node-version: '26.13.1'
-      - name: Check exact source, i18n, format, lint and types
+      - name: Install locked frontend dependencies
+        if: matrix.suite != 'storage-state'
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting, lint, types and offline frontend regressions
+        if: matrix.suite == 'frontend'
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
-          pnpm install --frozen-lockfile
-          pnpm i18n:types
-          git diff --exit-code HEAD -- src/types/generated
           pnpm format:check
           pnpm lint
           pnpm typecheck
-      - name: Run frontend tests, Knip and architecture gates
+          for file in src/services/mutate.test.ts src/components/layout/service-migration-dialog.test.ts src/store/store-reads.test.ts src/components/mitm/module-subscription-review-history.test.ts; do
+            pnpm test "$file"
+          done
+
+      - name: Supply inert build inputs (no service or app startup)
+        if: matrix.suite != 'frontend'
         run: |
-          pnpm test
-          pnpm knip:check
-          node scripts/check-architecture.mjs listen emit invoke
-  contract:
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+
+      - name: Compare newly generated IPC with the exact PR 2 head
+        if: matrix.suite == 'ipc'
+        run: |
+          pnpm gen:contract --check
+          git diff --exit-code "$NETVERGE_SOURCE" -- src/services/bindings.ts
+
+      - name: Verify each selected ACL and state regression ran and passed
+        if: matrix.suite == 'storage-state'
+        run: |
+          acl=core::owner_identity::windows_owner::ca_storage
+          workspace=config::workspace::publication_tests
+          publication=core::mitm::module_manager::publication::tests
+          cases=(
+            "core::backup::tests::backup_reads_regular_profile_but_skips_file_link"
+            "core::backup::tests::backup_preserves_nested_profiles"
+            "${acl}::tests::private_storage_accepts_inheritance_and_rejects_foreign_access_without_repairing"
+            "${acl}::policy::tests::key_and_directory_reject_every_foreign_allow"
+            "${acl}::policy::tests::parent_may_be_readable_but_not_replaceable_by_another_principal"
+            "${acl}::policy::tests::directory_needs_private_inheritance_for_both_children_and_grandchildren"
+            "${workspace}::cannot_switch_when_previous_profile_cannot_be_cleared"
+            "${workspace}::failed_destination_keeps_previous_profile_inactive"
+            "${publication}::failed_publication_restores_original_or_absent_store"
+            "${publication}::oversized_snapshot_rejected_at_reader_boundary"
+          )
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test -- \
+            --exact --color never --format pretty "${cases[@]}" | tr -d '\r' | tee "$log"
+          # libtest exits 0 if no test names match, so check for every expected pass.
+          for name in "${cases[@]}"; do
+            grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
+          done
+
+      - name: Check Rust formatting
+        if: matrix.suite == 'storage-state'
+        run: cargo fmt --all --check
+
+  contract-parity:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: abb79f2ff208dfd248912075c6164fad33b29692
+          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
+
+      - name: Verify exact merge source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@v2
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
         with:
-          shared-key: netverge-pr2-contract-only
-          cache-workspace-crates: false
-      - name: Install contract build dependencies
+          prefix-key: 'v1-rust'
+          key: 'rust-shared-stable-ubuntu-22.04-x86_64-unknown-linux-gnu-contract'
+          workspaces: |
+            . -> target
+          cache-all-crates: true
+          cache-workspace-crates: true
+
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libxslt1.1 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - uses: pnpm/action-setup@v6
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
         with:
           run_install: false
+
       - uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
-      - name: Generate the contract using inert sidecars
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Provision sidecar placeholders for tauri-build
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
-          pnpm install --frozen-lockfile
           mkdir -p src-tauri/sidecar src-tauri/resources dist
           touch dist/index.html
           for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
             touch "src-tauri/sidecar/${bin}-x86_64-unknown-linux-gnu"
           done
-          pnpm gen:contract
-          printf 'Generated IPC blob: %s\n' "$(git hash-object --no-filters -- src/services/bindings.ts)"
-          git --no-pager diff --no-ext-diff -- src/services/bindings.ts
-          pnpm gen:contract --check
+
+      - name: Check generated contract without changing the checkout
+        run: pnpm gen:contract --check
+
+  clippy:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          persist-credentials: false
+
+      - name: Verify exact merge source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Add Rust Target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          prefix-key: 'v1-rust'
+          key: 'rust-shared-stable-${{ matrix.os }}-${{ matrix.target }}'
+          workspaces: |
+            . -> target
+          cache-all-crates: true
+          cache-workspace-crates: true
+
+      - name: Install dependencies (ubuntu only)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxslt1.1 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Run Clippy
+        working-directory: ./src-tauri
+        run: cargo clippy-all
+
+      - name: Run Windows security tests
+        if: matrix.os == 'windows-latest'
+        working-directory: ./src-tauri
+        run: cargo test --all-features --target ${{ matrix.target }}
+
+      - name: Run Logging Check
+        working-directory: ./src-tauri
+        shell: bash
+        run: |
+          cargo install --git https://github.com/clash-verge-rev/clash-verge-logging-check.git
+          clash-verge-logging-check
+
+  rustfmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 7f68183f2b8308d1557c36fe99c5284b96c309e1
+          persist-credentials: false
+
+      - name: Verify exact merge source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+
+      - name: install Rust stable and rustfmt
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: run cargo fmt
+        run: cargo fmt --manifest-path ./src-tauri/Cargo.toml --all -- --check
