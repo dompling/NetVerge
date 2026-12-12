@@ -1,0 +1,65 @@
+name: NetVerge Windows read-only trust status
+on:
+  push:
+    branches: [test/windows-readonly-trust-status]
+    paths:
+      - .github/workflows/netverge-windows-trust-readonly.yml
+      - scripts-workflow/windows-trust-readonly/**
+permissions:
+  contents: read
+env:
+  NETVERGE_SOURCE: 9589269114b7f7d498b917048aabc703ce416fcc
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  trust-readonly:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUNNER_KIND: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+          sparse-checkout: scripts-workflow/windows-trust-readonly
+      - uses: actions/checkout@v7
+        with:
+          ref: 9589269114b7f7d498b917048aabc703ce416fcc
+          path: product
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - name: Pin product and overlay test-only assertions
+        working-directory: product
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test "$(git rev-parse HEAD)" = "$NETVERGE_SOURCE"
+          test "$(git hash-object src-tauri/src/core/mitm/trust.rs)" = "$(git rev-parse HEAD:src-tauri/src/core/mitm/trust.rs)"
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
+          done
+          printf '\n' >> src-tauri/src/core/mitm/trust.rs
+          cat ../harness/scripts-workflow/windows-trust-readonly/check.rs >> src-tauri/src/core/mitm/trust.rs
+      - name: Type-check before linking the Windows regression
+        working-directory: product
+        run: cargo check --locked -p clash-verge --lib --tests --features clippy,netverge-windows-test
+      - name: Prove the conservative state matrix and inspect a public-only fixture
+        working-directory: product
+        run: |
+          set -euo pipefail
+          testcase=core::mitm::trust::readonly_acceptance::windows_readonly_trust_matrix
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test "$testcase" -- --exact --nocapture --color never | tr -d '\r' | tee "$log"
+          grep -Fx "test $testcase ... ok" "$log"
+          grep -Fx 'PASS: 36 decisions; 18 explicitly distrusted, 12 unknown, 5 present unverified, 1 not found' "$log"
+          grep -Fx 'PASS: 3 native reads, fixture absent from both root stores; no trust-store changes requested' "$log"
