@@ -116,7 +116,10 @@ pub enum ActiveProfileStorage {
     Unavailable,
 }
 
-pub(crate) fn inspect_active_profile_storage(profiles: &IProfiles, profiles_dir: Option<&Path>) -> ActiveProfileStorage {
+pub(crate) fn inspect_active_profile_storage(
+    profiles: &IProfiles,
+    profiles_dir: Option<&Path>,
+) -> ActiveProfileStorage {
     use ActiveProfileStorage::*;
     let Some(uid) = profiles.current.as_deref() else {
         return NoSelection;
