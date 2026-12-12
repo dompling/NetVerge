@@ -621,11 +621,12 @@ pub(crate) fn revert_module_approval_in_dirs(
     )
 }
 
+pub(super) fn module_management_available() -> bool {
+    cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested()
+}
+
 fn mitm_data_dir() -> Result<PathBuf> {
-    ensure!(
-        cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested(),
-        "MITM module management is unavailable"
-    );
+    ensure!(module_management_available(), "MITM module management is unavailable");
     Ok(crate::utils::dirs::app_home_dir()?.join("netverge-mitm-dev"))
 }
 

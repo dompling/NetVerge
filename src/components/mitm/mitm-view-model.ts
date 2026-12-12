@@ -8,6 +8,12 @@ export interface MitmSnapshot {
   trust: MitmTrustStatus_Serialize | null
 }
 
+export function canPreviewMitmSubscription(
+  status: Pick<MitmStatus_Serialize, 'modulePreviewAvailable'> | undefined,
+) {
+  return status?.modulePreviewAvailable === true
+}
+
 export function canManageMitmCertificate(snapshot: MitmSnapshot | undefined) {
   const fingerprint = snapshot?.status.caFingerprint
   return Boolean(

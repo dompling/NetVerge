@@ -23,6 +23,7 @@ import {
 } from '@/components/mitm/mitm-config-editor'
 import {
   canManageMitmCertificate,
+  canPreviewMitmSubscription,
   hasMitmIdentityMismatch,
   type MitmSnapshot,
 } from '@/components/mitm/mitm-view-model'
@@ -30,7 +31,10 @@ import {
   MITM_MODULES_KEY,
   ModuleListCard,
 } from '@/components/mitm/module-list-card'
-import { ModuleSubscriptionPreviewButton } from '@/components/mitm/module-subscription-preview'
+import {
+  ModuleSubscriptionHistoryButton,
+  ModuleSubscriptionPreviewButton,
+} from '@/components/mitm/module-subscription-preview'
 import { RecentRequests } from '@/components/mitm/recent-requests'
 import { HeaderRuleEditor } from '@/components/mitm/response-rule-editor'
 import { useProfiles } from '@/hooks/use-profiles'
@@ -129,6 +133,9 @@ const MitmPage = () => {
     }
   })
   const status = data?.status
+  const previewAvailable = canPreviewMitmSubscription(
+    error ? undefined : status,
+  )
   const servicePending =
     status?.serviceModeNextStart != null &&
     status.serviceModeNextStart !== Boolean(status.serviceModeRequested)
@@ -239,11 +246,24 @@ const MitmPage = () => {
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                 Module subscription
               </Typography>
-              <ModuleSubscriptionPreviewButton
-                key={previewProfileUid}
-                profileUid={previewProfileUid}
-              />
+              {previewAvailable ? (
+                <ModuleSubscriptionPreviewButton
+                  key={previewProfileUid}
+                  profileUid={previewProfileUid}
+                />
+              ) : (
+                <ModuleSubscriptionHistoryButton
+                  key={previewProfileUid}
+                  profileUid={previewProfileUid}
+                />
+              )}
             </Stack>
+            {!previewAvailable && (
+              <Alert severity="info" sx={{ mt: 1 }}>
+                Live subscription preview is unavailable in this build or
+                routing mode. Saved review history is still available.
+              </Alert>
+            )}
           </Card>
         )}
         {(live || status?.serviceModeRequested) && (

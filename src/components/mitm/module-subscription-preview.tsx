@@ -130,6 +130,61 @@ function ReviewHistory({
   )
 }
 
+function loadHistory(profileUid: string) {
+  try {
+    return {
+      records: readReviewHistory(window.localStorage, profileUid),
+      error: false,
+    }
+  } catch {
+    return { records: [], error: true }
+  }
+}
+
+function HistoryDialog({
+  profileUid,
+  close,
+}: {
+  profileUid: string
+  close: () => void
+}) {
+  const [history] = useState(() => loadHistory(profileUid))
+  return (
+    <Dialog open onClose={close} fullWidth maxWidth="md">
+      <DialogTitle>Module subscription review history</DialogTitle>
+      <DialogContent>
+        {history.error && (
+          <Alert severity="error">
+            Local review history could not be loaded.
+          </Alert>
+        )}
+        <ReviewHistory records={history.records} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={close}>Close review history</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+export function ModuleSubscriptionHistoryButton({
+  profileUid,
+}: {
+  profileUid: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button size="small" variant="outlined" onClick={() => setOpen(true)}>
+        Review history
+      </Button>
+      {open && (
+        <HistoryDialog profileUid={profileUid} close={() => setOpen(false)} />
+      )}
+    </>
+  )
+}
+
 function PreviewDialog({
   profileUid,
   close,
@@ -138,16 +193,7 @@ function PreviewDialog({
   close: () => void
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
-  const [history, setHistory] = useState(() => {
-    try {
-      return {
-        records: readReviewHistory(window.localStorage, profileUid),
-        error: false,
-      }
-    } catch {
-      return { records: [], error: true }
-    }
-  })
+  const [history, setHistory] = useState(() => loadHistory(profileUid))
   const saveHistory = () => {
     if (state.kind !== 'ready') return
     try {

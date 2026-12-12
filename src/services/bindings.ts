@@ -815,6 +815,7 @@ export type MitmStatus = MitmStatus_Serialize | MitmStatus_Deserialize
 
 export type MitmStatus_Deserialize = {
   developmentRequested: boolean
+  modulePreviewAvailable: boolean
   state: Health
   coreGenerationCurrent: boolean
   recoveryAttempts: number
@@ -827,6 +828,7 @@ export type MitmStatus_Deserialize = {
 
 export type MitmStatus_Serialize = {
   developmentRequested: boolean
+  modulePreviewAvailable: boolean
   state: Health
   coreGenerationCurrent: boolean
   recoveryAttempts: number
