@@ -1,0 +1,68 @@
+name: NetVerge Windows workspace read validation
+
+on:
+  push:
+    branches: [test/windows-profile-workspace-read-data]
+    paths: ['.github/workflows/netverge-windows-workspace-read.yml']
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  workspace-read:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      SOURCE: 880a4dcce9cb6901b74319eb5add663cf65dd3cc
+      BASE: ff66f206ccfca2659c4e74a3ea52a7b40d7535f6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 880a4dcce9cb6901b74319eb5add663cf65dd3cc
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          cache-workspace-crates: false
+      - name: Verify source and check Rust formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --check "$BASE" "$SOURCE"
+          cargo fmt --all --check
+      - name: Prepare inert inputs without launching the app or services
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/sidecar src-tauri/resources dist
+          touch dist/index.html
+          for bin in clash-verge-service clash-verge-service-install clash-verge-service-uninstall verge-mihomo verge-mihomo-alpha; do
+            touch "src-tauri/sidecar/$bin-x86_64-pc-windows-msvc.exe"
+          done
+      - name: Verify legacy read, own-workspace read and foreign-workspace refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          tests=(
+            config::workspace::tests::reads_legacy_profile_without_creating_workspace
+            config::workspace::tests::reads_active_profile_workspace_without_rewriting_it
+            config::workspace::tests::rejects_a_different_profile_workspace
+          )
+          log="$(mktemp)"
+          cargo test --locked -p clash-verge --lib --features clippy -- --exact --color never --format pretty "${tests[@]}" | tr -d '\r' | tee "$log"
+          for name in "${tests[@]}"; do
+            grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
+          done
