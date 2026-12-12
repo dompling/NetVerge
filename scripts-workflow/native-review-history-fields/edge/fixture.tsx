@@ -388,6 +388,40 @@ async function test() {
   await waitFor(() => document.body.dataset.keyboard === 'verified', 'real keyboard input verified')
   assert(calls === beforeLabels && window.localStorage.getItem(key) === labelStorage, 'keyboard review wrote or requested data')
   output('PASS: Tab reaches a labeled comparison and Enter and Space toggle it without losing focus')
+
+  // Remount without opening the preview by script: the real opener must own focus.
+  mount()
+  const opener = btn('Preview subscription')
+  assert(opener && !document.querySelector('[role=dialog]'), 'preview opener not ready')
+  const methods = {
+    setItem: Storage.prototype.setItem,
+    removeItem: Storage.prototype.removeItem,
+    clear: Storage.prototype.clear,
+  }
+  let writes = 0
+  let submits = 0
+  const observeSubmit = (event: Event) => {
+    if ((event.target as HTMLElement)?.id === 'module-subscription-form') submits++
+  }
+  document.addEventListener('submit', observeSubmit, true)
+  try {
+    for (const name of ['setItem', 'removeItem', 'clear'] as const) {
+      Storage.prototype[name] = function (this: Storage, ...args: string[]) {
+        if (this === window.localStorage && (name === 'clear' || args[0] === key)) writes++
+        return Reflect.apply(methods[name], this, args)
+      }
+    }
+    document.body.dataset.keyboard = 'preview-ready'
+    await waitFor(() => document.body.dataset.keyboard === 'preview-verified', 'preview keyboard path')
+    assert(document.activeElement === opener && !document.querySelector('[role=dialog]'),
+      'Escape failed to restore focus to the original preview opener')
+    assert(submits === 0 && calls === beforeLabels, 'keyboard navigation submitted the preview form or requested data')
+    assert(writes === 0 && window.localStorage.getItem(key) === labelStorage, 'preview keyboard navigation wrote history')
+  } finally {
+    Object.assign(Storage.prototype, methods)
+    document.removeEventListener('submit', observeSubmit, true)
+  }
+  output('PASS: Preview subscription Tab reaches URL then comparison, Enter and Space retain focus, Escape restores opener without submitting, requesting or writing history')
   document.body.dataset.done = 'passed'
 }
 

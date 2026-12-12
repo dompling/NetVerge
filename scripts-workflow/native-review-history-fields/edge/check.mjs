@@ -96,6 +96,10 @@ try {
       reached = await evaluate(focusedSummary)
     }
     if (!reached) throw new Error('Tab did not reach a saved comparison button')
+    await toggleFocusedComparison()
+    await evaluate('document.body.dataset.keyboard = "verified"')
+  }
+  async function toggleFocusedComparison() {
     const { id, label, expanded } = await evaluate(`({
       id: document.activeElement.id,
       label: document.activeElement.textContent.trim(),
@@ -120,20 +124,63 @@ try {
     await key(' ', 'Space', 32)
     await expectExpanded('false', 'Space')
     if (await evaluate('document.activeElement.textContent.trim()') !== label) throw new Error('Keyboard interaction changed the label')
-    await evaluate('document.body.dataset.keyboard = "verified"')
+  }
+  async function waitForState(condition, error) {
+    for (let i = 0; i < 50; i++) {
+      if (await evaluate(condition)) return
+      await sleep(20)
+    }
+    throw new Error(error)
+  }
+  async function verifyPreviewKeyboard() {
+    const opener = `document.activeElement?.matches('#root button') &&
+      document.activeElement.textContent.trim() === 'Preview subscription'`
+    for (let i = 0; i < 4 && !(await evaluate(opener)); i++) {
+      await key('Tab', 'Tab', 9)
+    }
+    if (!(await evaluate(opener))) throw new Error('Tab did not reach the preview opener')
+    await key('Enter', 'Enter', 13)
+    await waitForState(
+      `!!document.querySelector('[role=dialog] #module-subscription-form input[type=url]') &&
+        !!document.activeElement?.closest('[role=dialog]')`,
+      'Enter did not open and focus the preview dialog',
+    )
+    await key('Tab', 'Tab', 9)
+    const urlFocused = 'document.activeElement?.matches("#module-subscription-form input[type=url]")'
+    if (!(await evaluate(urlFocused))) throw new Error('Tab did not reach the manifest URL')
+    // Keep submit enabled so an unintended form submission cannot pass unnoticed.
+    await request('Input.insertText', { text: 'https://example.test/synthetic.json' })
+    await waitForState(
+      `document.querySelector('button[form="module-subscription-form"]')?.disabled === false`,
+      'The mock URL did not enable Fetch preview',
+    )
+    if (!(await evaluate(urlFocused))) throw new Error('Editing the URL lost focus')
+    await key('Tab', 'Tab', 9)
+    if (!(await evaluate(focusedSummary)) ||
+        !(await evaluate('!!document.activeElement.closest("#module-subscription-form")'))) {
+      throw new Error('Tab from the URL did not reach a saved comparison in the preview form')
+    }
+    await toggleFocusedComparison()
+    await key('Escape', 'Escape', 27)
+    await waitForState(
+      '!document.querySelector("[role=dialog]") && ' + opener,
+      'Escape did not close the dialog and restore focus to the preview opener',
+    )
+    await evaluate('document.body.dataset.keyboard = "preview-verified"')
   }
   for (let i = 0; i < 240; i++) {
     const state = await evaluate('({ done: document.body?.dataset.done, results: document.body?.dataset.results, keyboard: document.body?.dataset.keyboard })')
     if (state.done) {
       const lines = JSON.parse(state.results)
       for (const line of lines) console.log(line)
-      if (state.done !== 'passed' || lines.length !== 12 || !lines.every((line) => line.startsWith('PASS: '))) {
+      if (state.done !== 'passed' || lines.length !== 13 || !lines.every((line) => line.startsWith('PASS: '))) {
         throw new Error('Review history UI acceptance failed')
       }
       process.exitCode = 0
       break
     }
     if (state.keyboard === 'ready') await verifyKeyboard()
+    if (state.keyboard === 'preview-ready') await verifyPreviewKeyboard()
     if (i === 239) throw new Error('Review history fixture never reported completion: ' + JSON.stringify(state))
     await sleep(250)
   }
