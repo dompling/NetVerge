@@ -108,6 +108,15 @@ mod netverge_local_restore_atomicity {
         let new_dir = profiles.join("Lsample").join("notes").try_exists()?;
         println!("RESULT: restore_error=true sharing_violation={sharing} original_files_changed={modified}/4 missing_files_created={created}/3 missing_directory_created={new_dir}");
         println!("PASS: locked file, archive, unrelated state and memory unchanged; no runtime finalization");
+        // Check the product home before OwnedFixture can remove any evidence.
+        let mut leftovers = 0usize;
+        for entry in fs::read_dir(&home)? {
+            if entry?.file_name().to_string_lossy().starts_with(".nvtmp-restore-") {
+                leftovers += 1;
+            }
+        }
+        ensure!(leftovers == 0, "found {leftovers} restore staging entries after compensated local restore failure");
+        println!("PASS: compensated local restore failure; .nvtmp-restore-* entries before fixture teardown={leftovers}");
         drop(config_guard);
         drop(profile_guard);
         drop(guard);

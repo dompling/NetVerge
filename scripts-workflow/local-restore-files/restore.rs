@@ -114,6 +114,15 @@ mod netverge_local_restore_acceptance {
             ensure!(draft.latest_arc().language.as_deref() == Some("fr"));
             ensure!(fs::read(&sentinel)?.as_slice() == b"unrelated local state");
             ensure!(fs::read(&archive)? == initial_zip);
+            // Check the product home before OwnedFixture can remove any evidence.
+            let mut leftovers = 0usize;
+            for entry in fs::read_dir(&home)? {
+                if entry?.file_name().to_string_lossy().starts_with(".nvtmp-restore-") {
+                    leftovers += 1;
+                }
+            }
+            ensure!(leftovers == 0, "found {leftovers} restore staging entries after successful local file restore");
+            println!("PASS: successful local file restore; .nvtmp-restore-* entries before fixture teardown={leftovers}");
             println!("PASS: native restore wrote 7 expected files (4 replacements, 3 recreated), including a missing nested directory; archive and unrelated state unchanged");
             println!("PASS: dropped native restore future while both write guards remained held; memory stayed fr, disk restored en; no runtime finalization");
         }
