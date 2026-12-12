@@ -50,6 +50,8 @@ mod offline_webdav_restore {
             let mode = if readonly && i < 2 { 0o444 } else { 0o644 };
             let options = SimpleFileOptions::default()
                 .compression_method(CompressionMethod::Stored)
+                // Preserve Unix 0444 on a Windows writer instead of mapping through DOS attributes.
+                .system(zip::System::Unix)
                 .unix_permissions(mode);
             zip.start_file(name, options)?;
             if retry { zip.write_all(b"attempt: second\n")?; } else { zip.write_all(bytes)?; }
