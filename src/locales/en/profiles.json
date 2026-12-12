@@ -58,6 +58,15 @@
         "forceRefreshStaleData": "Profile data is unavailable; click to force a refresh"
       }
     },
+    "storageStatus": {
+      "label": "Active profile storage",
+      "checking": "Checking…",
+      "noSelection": "No active profile",
+      "legacyFile": "Legacy profile file",
+      "workspaceFile": "Profile workspace file",
+      "unavailable": "Storage unavailable",
+      "unknown": "Could not check storage"
+    },
     "title": "Profiles"
   },
   "components": {
