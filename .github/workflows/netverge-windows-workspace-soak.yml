@@ -52,6 +52,13 @@ jobs:
             touch "src-tauri/sidecar/${bin}-x86_64-pc-windows-msvc.exe"
           done
           echo "Testing product $NETVERGE_SOURCE with a test-only Windows soak overlay"
+      - name: Type-check all Windows tests with the soak overlay before linking
+        working-directory: product
+        shell: pwsh
+        run: |
+          cargo check --locked -p clash-verge --tests --features clippy,netverge-windows-test
+          if ($LASTEXITCODE -ne 0) { throw 'Windows test compile preflight failed' }
+          Write-Host 'PASS: cargo check --tests includes the injected workspace soak'
       - name: Build the Windows unit test binary with inert sidecar inputs
         working-directory: product
         shell: pwsh
