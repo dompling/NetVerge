@@ -337,6 +337,9 @@ pub(crate) fn suspend_workspace_modules() -> Result<bool> {
     };
     modules.publish(&empty)?;
     *active = empty;
+    // Keep both locks until the published snapshot and active workspace agree.
+    drop(active);
+    drop(modules);
     Ok(true)
 }
 

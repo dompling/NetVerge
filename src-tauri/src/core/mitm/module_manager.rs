@@ -641,7 +641,7 @@ impl WorkspaceModuleTransition {
         )
     }
 
-    pub(crate) fn enabled(&self) -> bool {
+    pub(crate) const fn enabled(&self) -> bool {
         self.0.is_some()
     }
 
