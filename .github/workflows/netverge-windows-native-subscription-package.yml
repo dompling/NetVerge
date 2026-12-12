@@ -1,4 +1,4 @@
-name: NetVerge Windows native subscription package
+name: NetVerge Windows native preview diagnostic
 
 on:
   push:
@@ -14,7 +14,7 @@ concurrency:
 env:
   HUSKY: '0'
   NODE_OPTIONS: '--max-old-space-size=4096'
-  NETVERGE_SOURCE: a092f16e315eda538c9482d826d748234e582c41
+  NETVERGE_SOURCE: b03e002766b0415908c0665a9c2e6fabfafba2e0
 
 jobs:
   windows-x64-installer:
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: a092f16e315eda538c9482d826d748234e582c41
+          ref: b03e002766b0415908c0665a9c2e6fabfafba2e0
           persist-credentials: false
 
       - name: Verify the reviewed source and clean runner
@@ -96,7 +96,53 @@ jobs:
             grep -Fxq "test $name ... ok" "$log" || { echo "::error::Missing passing test: $name"; exit 1; }
           done
 
-      - name: Build ordinary unsigned NSIS test installer
+      - name: Add fixed preview-phase markers only to this diagnostic build
+        run: |
+          function Add-CiMarker([string]$Body, [string]$Before, [string]$After) {
+            if ([regex]::Matches($Body, [regex]::Escape($Before)).Count -ne 1) { throw 'Unexpected source while adding diagnostic markers' }
+            return $Body.Replace($Before, $After)
+          }
+          $cmd = 'src-tauri/src/cmd/mitm.rs'
+          $native = 'src-tauri/src/core/mitm/module_manager/subscription.rs'
+          $body = (Get-Content -LiteralPath $cmd -Raw) -replace "\r\n", "`n"
+          $before = "pub fn get_mitm_status() -> MitmStatus {`n    mitm::status()"
+          $after = @(
+            'pub fn get_mitm_status() -> MitmStatus {'
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] status-command");'
+            '    mitm::status()'
+          ) -join "`n"
+          $body = Add-CiMarker $body $before $after
+          $before = @(
+            '    mitm::module_manager::subscription::preview(profile_uid, source)'
+            '        .await'
+            '        .stringify_err()'
+          ) -join "`n"
+          $after = @(
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] preview-command");'
+            '    let result = mitm::module_manager::subscription::preview(profile_uid, source).await;'
+            '    if result.is_ok() {'
+            '        logging!(info, Type::Cmd, "[NetVerge-CI-Preview] result-ok");'
+            '    } else {'
+            '        logging!(info, Type::Cmd, "[NetVerge-CI-Preview] result-error");'
+            '    }'
+            '    result.stringify_err()'
+          ) -join "`n"
+          $body = Add-CiMarker $body $before $after
+          Set-Content -LiteralPath $cmd -Value $body -NoNewline -Encoding utf8NoBOM
+          $body = (Get-Content -LiteralPath $native -Raw) -replace "\r\n", "`n"
+          $body = Add-CiMarker $body 'use serde::Serialize;' "use clash_verge_logging::{Type, logging};`nuse serde::Serialize;"
+          $before = '    let raw = transport::fetch(&source).await?;'
+          $after = @(
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] fetch-start");'
+            '    let raw = transport::fetch(&source).await?;'
+            '    logging!(info, Type::Cmd, "[NetVerge-CI-Preview] fetch-ok");'
+          ) -join "`n"
+          $body = Add-CiMarker $body $before $after
+          Set-Content -LiteralPath $native -Value $body -NoNewline -Encoding utf8NoBOM
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build unsigned native diagnostic installer
         run: |
           $override = Join-Path $env:RUNNER_TEMP 'netverge-package-smoke.json'
           @{bundle=@{createUpdaterArtifacts=$false}} | ConvertTo-Json -Depth 4 |
@@ -176,8 +222,27 @@ jobs:
 
           $verify = Join-Path $PWD 'acceptance-harness/scripts-workflow/installed-subscription-review/verify.ps1'
           $manifest = "https://raw.githubusercontent.com/dompling/NetVerge/$env:GITHUB_SHA/scripts-workflow/installed-subscription-review/manifest.yaml"
-          powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe -ManifestUrl $manifest
-          if ($LASTEXITCODE -ne 0) { throw "Installed read-only review acceptance failed ($LASTEXITCODE)" }
+          $checkExit = 1
+          try {
+            powershell.exe -NoProfile -NonInteractive -File $verify -Exe $exe -ManifestUrl $manifest
+            $checkExit = $LASTEXITCODE
+          } finally {
+            $logDir = Join-Path $appData 'logs'
+            $logs = @(Get-ChildItem -LiteralPath $logDir -Filter '*.log' -File -ErrorAction SilentlyContinue)
+            $phases = @(
+              foreach ($log in $logs) {
+                $data = Get-Content -LiteralPath $log.FullName -Raw
+                foreach ($match in [regex]::Matches([string]$data, '\[NetVerge-CI-Preview\] (status-command|preview-command|fetch-start|fetch-ok|result-ok|result-error)\b')) {
+                  $match.Groups[1].Value
+                }
+              }
+            )
+            Write-Host "Native diagnostic markers (log files=$($logs.Count)): $($phases -join ', ')"
+            if ($phases -notcontains 'status-command') {
+              Write-Host 'No positive control in native logs; absence of later markers cannot localize the failure.'
+            }
+          }
+          if ($checkExit -ne 0) { throw "Installed read-only preview diagnostic stopped ($checkExit)" }
 
           $uninstaller = Join-Path $install 'uninstall.exe'
           if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller missing' }
@@ -203,16 +268,3 @@ jobs:
             throw 'Uninstall did not preserve synthetic local app data'
           }
           Write-Host 'PASS: binaries absent after uninstall, no named services present, and synthetic local data preserved'
-
-          $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'netverge-unsigned-test-artifact')
-          Copy-Item -LiteralPath $artifact[0].FullName -Destination $out.FullName
-          $hash = (Get-FileHash -LiteralPath $artifact[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          @("source: $env:NETVERGE_SOURCE","SHA256: $hash","unsigned runner-only test build; not for production") |
-            Set-Content -LiteralPath (Join-Path $out.FullName 'BUILD-EVIDENCE.txt') -Encoding utf8NoBOM
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: netverge-windows-x64-unsigned-native-subscription-a092f16
-          path: ${{ runner.temp }}/netverge-unsigned-test-artifact/
-          if-no-files-found: error
-          retention-days: 5
