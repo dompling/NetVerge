@@ -13,6 +13,11 @@ concurrency:
 
 env:
   HUSKY: '0'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.eol
+  GIT_CONFIG_VALUE_1: lf
   NODE_OPTIONS: '--max-old-space-size=4096'
   NETVERGE_SOURCE: 5032801b5052f861561895f4c2cfcfb6c654a46a
 
@@ -73,6 +78,16 @@ jobs:
           path: acceptance-harness
           sparse-checkout: scripts-workflow/installed-subscription-review
 
+      - name: Verify raw binding bytes before bundle preparation
+        run: |
+          $binding = 'src/services/bindings.ts'
+          git ls-files --eol -- $binding
+          git status --porcelain -- $binding
+          $expected = (git rev-parse "HEAD:$binding").Trim()
+          $actual = (git hash-object --no-filters -- $binding).Trim()
+          Write-Host "IPC binding blob: git=$expected worktree=$actual"
+          if ($actual -ne $expected) { throw 'IPC bindings bytes differ from the committed blob' }
+
       - name: Prepare the ordinary Windows bundle inputs
         run: |
           pnpm run prebuild x86_64-pc-windows-msvc
@@ -97,9 +112,37 @@ jobs:
           done
 
       - name: Check generated native status bindings
+        id: contract
         run: |
+          $binding = 'src/services/bindings.ts'
+          git ls-files --eol -- $binding
+          git status --porcelain -- $binding
+          $expected = (git rev-parse "HEAD:$binding").Trim()
+          $actual = (git hash-object --no-filters -- $binding).Trim()
+          Write-Host "IPC binding blob: git=$expected worktree=$actual"
+          if ($actual -ne $expected) { throw 'IPC bindings bytes differ from the committed blob' }
           pnpm gen:contract --check
+          $checkExit = $LASTEXITCODE
+          if ($checkExit -ne 0) {
+            pnpm gen:contract
+            if ($LASTEXITCODE -eq 0) {
+              git --no-pager diff --no-ext-diff HEAD -- $binding
+              Write-Host "Generated IPC blob: $(git hash-object --no-filters -- $binding)"
+              Copy-Item -LiteralPath $binding -Destination (Join-Path $env:RUNNER_TEMP 'netverge-generated-bindings.ts')
+            }
+            exit $checkExit
+          }
+          git diff --exit-code HEAD -- $binding
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload only the regenerated binding on check failure
+        if: ${{ failure() && steps.contract.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: netverge-generated-native-status-bindings
+          path: ${{ runner.temp }}/netverge-generated-bindings.ts
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Build ordinary unsigned NSIS test installer
         run: |
