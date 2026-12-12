@@ -1,7 +1,8 @@
 use super::IProfiles;
-use crate::core::mitm::module_manager::WorkspaceModuleTransition;
+use crate::{core::mitm::module_manager::WorkspaceModuleTransition, utils::help};
 use anyhow::{Context as _, Result, ensure};
 use parking_lot::Mutex;
+use serde_yaml_ng::Mapping;
 use std::{
     collections::HashSet,
     io::ErrorKind,
@@ -125,6 +126,48 @@ pub(crate) fn resolve_profile_file_in_dir(profiles_dir: &Path, uid: Option<&str>
     let target = profiles_dir.join(file);
     ensure_not_symlink_or_reparse(&target)?;
     Ok(target)
+}
+
+/// Read the configured profile without migrating, creating, or removing workspace data.
+pub(super) async fn read_profile_mapping(profiles_dir: &Path, uid: &str, file: &str) -> Result<Mapping> {
+    let path = resolve_profile_file_in_dir(profiles_dir, Some(uid), file)?;
+    help::read_mapping(&path).await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveProfileStorage {
+    NoSelection,
+    LegacyFile,
+    WorkspaceFile,
+    Unavailable,
+}
+
+pub(crate) fn inspect_active_profile_storage(
+    profiles: &IProfiles,
+    profiles_dir: Option<&Path>,
+) -> ActiveProfileStorage {
+    use ActiveProfileStorage::*;
+    let Some(uid) = profiles.current.as_deref() else {
+        return NoSelection;
+    };
+    let Some(file) = profiles.get_item(uid).ok().and_then(|item| item.file.as_deref()) else {
+        return Unavailable;
+    };
+    let Some(dir) = profiles_dir else {
+        return Unavailable;
+    };
+    let Ok(path) = resolve_profile_file_in_dir(dir, Some(uid), file) else {
+        return Unavailable;
+    };
+    if !path.is_file() {
+        return Unavailable;
+    }
+    if file.ends_with("/config.yaml") {
+        WorkspaceFile
+    } else {
+        LegacyFile
+    }
 }
 
 pub(crate) fn write_profile_file_in_dir(
@@ -531,5 +574,130 @@ mod tests {
         })();
         let _ = std::fs::remove_dir_all(&dir);
         result
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+    const YAML: &str = "mode: rule\n";
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Result<Self> {
+            let n = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!("netverge-workspace-read-{}-{n}", std::process::id()));
+            fs::create_dir(&root)?;
+            Ok(Self(root))
+        }
+
+        fn write(&self, file: &str) -> Result<()> {
+            let path = self.0.join(file);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, YAML)?;
+            Ok(())
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_legacy_profile_without_creating_workspace() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fixture.write("legacy.yaml")?;
+        let mapping = read_profile_mapping(&fixture.0, "Lactive", "legacy.yaml").await?;
+        assert_eq!(mapping.get("mode").and_then(serde_yaml_ng::Value::as_str), Some("rule"));
+        assert_eq!(fs::read_to_string(fixture.0.join("legacy.yaml"))?, YAML);
+        assert!(!fixture.0.join("Lactive").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reads_active_profile_workspace_without_rewriting_it() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fixture.write("Lactive/config.yaml")?;
+        let mapping = read_profile_mapping(&fixture.0, "Lactive", "Lactive/config.yaml").await?;
+        assert_eq!(mapping.get("mode").and_then(serde_yaml_ng::Value::as_str), Some("rule"));
+        assert_eq!(fs::read_to_string(fixture.0.join("Lactive/config.yaml"))?, YAML);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejects_a_different_profile_workspace() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fixture.write("Lother/config.yaml")?;
+        let result = read_profile_mapping(&fixture.0, "Lactive", "Lother/config.yaml").await;
+        let Err(error) = result else {
+            anyhow::bail!("must not read another profile's workspace");
+        };
+        assert_eq!(
+            error.to_string(),
+            r#"profile workspace file "Lother/config.yaml" does not match owner UID "Lactive""#
+        );
+        assert!(!fixture.0.join("Lactive").exists());
+        Ok(())
+    }
+
+    fn selected_profile(file: &str) -> IProfiles {
+        IProfiles {
+            current: Some("Lactive".into()),
+            items: Some(vec![crate::config::PrfItem {
+                uid: Some("Lactive".into()),
+                file: Some(file.into()),
+                ..Default::default()
+            }]),
+        }
+    }
+
+    #[test]
+    fn reports_no_selection_without_a_profiles_directory() {
+        assert_eq!(
+            inspect_active_profile_storage(&IProfiles::default(), None),
+            ActiveProfileStorage::NoSelection
+        );
+    }
+
+    #[test]
+    fn reports_legacy_file_without_reading_its_contents() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fs::write(fixture.0.join("legacy.yaml"), b"not valid YAML: [")?;
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("legacy.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::LegacyFile
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reports_only_owned_existing_workspace_as_available() -> Result<()> {
+        let fixture = Fixture::new()?;
+        fixture.write("Lactive/config.yaml")?;
+        fixture.write("Lother/config.yaml")?;
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("Lactive/config.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::WorkspaceFile
+        );
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("Lother/config.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::Unavailable
+        );
+        assert_eq!(
+            inspect_active_profile_storage(&selected_profile("missing.yaml"), Some(&fixture.0)),
+            ActiveProfileStorage::Unavailable
+        );
+        Ok(())
     }
 }

@@ -58,6 +58,15 @@
         "forceRefreshStaleData": "订阅数据异常，点击强制刷新"
       }
     },
+    "storageStatus": {
+      "label": "当前配置的存储方式",
+      "checking": "正在检查…",
+      "noSelection": "未选择配置",
+      "legacyFile": "旧版平铺文件",
+      "workspaceFile": "配置工作区文件",
+      "unavailable": "存储不可用",
+      "unknown": "无法检查存储状态"
+    },
     "title": "订阅"
   },
   "components": {

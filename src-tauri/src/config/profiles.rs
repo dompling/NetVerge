@@ -448,15 +448,12 @@ impl IProfiles {
         match (self.current.as_ref(), self.items.as_ref()) {
             (Some(current), Some(items)) => {
                 if let Some(item) = items.iter().find(|e| e.uid.as_ref() == Some(current)) {
-                    let file_path = match item.file.as_ref() {
-                        Some(file) => super::workspace::resolve_profile_file_in_dir(
-                            &dirs::app_profiles_dir()?,
-                            item.uid.as_deref(),
-                            file.as_str(),
-                        )?,
-                        None => bail!("failed to get the file field"),
+                    let Some(file) = item.file.as_ref() else {
+                        bail!("failed to get the file field");
                     };
-                    return help::read_mapping(&file_path).await;
+                    let profiles_dir = dirs::app_profiles_dir()?;
+                    return super::workspace::read_profile_mapping(&profiles_dir, current.as_str(), file.as_str())
+                        .await;
                 }
                 bail!("failed to find the current profile \"uid:{current}\"");
             }

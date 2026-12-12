@@ -5,6 +5,8 @@
 name: Check Formatting
 
 on:
+  push:
+    branches: [integration/netverge-completed-windows]
   pull_request:
     paths:
       - "src-tauri/**"
