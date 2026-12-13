@@ -1,0 +1,38 @@
+name: NetVerge Windows offline reviewed staging intent
+on:
+  push:
+    branches: [test/windows-native-review-staging]
+    paths: ['.github/workflows/netverge-windows-native-review-staging.yml']
+permissions:
+  contents: read
+jobs:
+  staging-intent:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      NETVERGE_SOURCE: fa0f6dac06d2726508874a2a78ea62237b3cc8ff
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source and test-only diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$NETVERGE_SOURCE"
+          expected="$(printf '%s\n' '.github/workflows/netverge-windows-native-review-staging.yml' 'scripts-workflow/native-review-staging/review_staging_test.rs')"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - name: Format check and offline staging assertions
+        shell: pwsh
+        run: |
+          rustfmt --check --edition 2024 src-tauri/src/core/mitm/module_manager/subscription/review_staging.rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition 2024 --test -D warnings scripts-workflow/native-review-staging/review_staging_test.rs -o "$env:RUNNER_TEMP/review_staging_test.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/review_staging_test.exe" --test-threads=1
+          exit $LASTEXITCODE
