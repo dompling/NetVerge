@@ -24,11 +24,44 @@ jobs:
       tag_name: autobuild
       force_build: ${{ github.event_name == 'workflow_dispatch' }}
 
+  check_updater_signing:
+    name: Check updater signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    needs: check_commit
+    if: ${{ needs.check_commit.outputs.should_run == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+
+      - name: Install signing tools
+        shell: bash
+        run: |
+          version=$(jq -er '.devDependencies["@tauri-apps/cli"]' package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --prefix "$RUNNER_TEMP/tauri-signing-cli" --ignore-scripts --no-audit --no-fund --save-exact "@tauri-apps/cli@$version"
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: Validate updater key and signature
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: bash ./scripts-workflow/check-updater-signing.sh "$RUNNER_TEMP/tauri-signing-cli/node_modules/.bin/tauri"
+
   update_tag:
     name: Update tag
     runs-on: ubuntu-latest
-    needs: check_commit
-    if: ${{ needs.check_commit.outputs.should_run == 'true' }}
+    needs: [check_commit, check_updater_signing]
+    if: ${{ needs.check_commit.outputs.should_run == 'true' && needs.check_updater_signing.result == 'success' }}
     outputs:
       release_id: ${{ steps.upload_release.outputs.id }}
     steps:
