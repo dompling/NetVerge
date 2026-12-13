@@ -29,14 +29,10 @@ impl<'a> RetainedRevisions<'a> {
     }
 
     /// No automatic eviction: a full catalog rejects new entries.
-    pub(super) fn retain_approved(
-        &mut self,
-        plan: &StagingPlan<'a>,
-    ) -> Result<(), RollbackSelectionError> {
+    pub(super) fn retain_approved(&mut self, plan: &StagingPlan<'a>) -> Result<(), RollbackSelectionError> {
         let reviewed = *plan.identity();
         for saved in &self.entries {
-            let same_scope =
-                saved.profile_uid == reviewed.profile_uid && saved.module_id == reviewed.module_id;
+            let same_scope = saved.profile_uid == reviewed.profile_uid && saved.module_id == reviewed.module_id;
             if !same_scope {
                 return Err(RollbackSelectionError::WrongScope);
             }
