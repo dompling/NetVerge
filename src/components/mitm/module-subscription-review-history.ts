@@ -90,7 +90,17 @@ export function saveReviewRecord(
     changed: 0,
     removed: 0,
   }
-  for (const { status } of preview.changes) record[status]++
+  for (const { status } of preview.changes) {
+    switch (status) {
+      case 'added':
+      case 'changed':
+      case 'removed':
+        record[status]++
+        break
+      default:
+        throw new Error('Invalid local review record.')
+    }
+  }
 
   if (!isReviewRecord(record)) {
     throw new Error('Invalid local review record.')
