@@ -1,0 +1,38 @@
+name: NetVerge Windows isolated reviewed apply transaction
+on:
+  push:
+    branches: [test/windows-native-review-apply]
+    paths: ['.github/workflows/netverge-windows-native-review-apply.yml']
+permissions:
+  contents: read
+jobs:
+  apply-transaction:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      NETVERGE_SOURCE: 82e0a9069afd1c925406127e97268d0450d84836
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm exact product and test-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$NETVERGE_SOURCE"
+          expected="$(printf '%s\n' '.github/workflows/netverge-windows-native-review-apply.yml' 'scripts-workflow/native-review-apply/review_apply_transaction_test.rs')"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - name: Check format and run isolated transaction assertions
+        shell: pwsh
+        run: |
+          rustfmt --check --edition 2024 src-tauri/src/core/mitm/module_manager/subscription/review_apply_transaction.rs scripts-workflow/native-review-apply/review_apply_transaction_test.rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition 2024 --test -D warnings scripts-workflow/native-review-apply/review_apply_transaction_test.rs -o "$env:RUNNER_TEMP/review_apply_transaction_test.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/review_apply_transaction_test.exe" --test-threads=1
+          exit $LASTEXITCODE
