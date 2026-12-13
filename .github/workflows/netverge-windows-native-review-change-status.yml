@@ -1,0 +1,41 @@
+name: NetVerge Windows review change status regression
+on:
+  push:
+    branches: [test/windows-native-review-change-status]
+    paths: ['.github/workflows/netverge-windows-native-review-change-status.yml']
+permissions:
+  contents: read
+env:
+  HUSKY: '0'
+jobs:
+  review-status:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      NETVERGE_SOURCE: 2f49890c9769f993cdeeaeeff81e9952ff44fa2b
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact product parent and test-only changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$NETVERGE_SOURCE"
+          expected="$(printf '%s\n' '.github/workflows/netverge-windows-native-review-change-status.yml' 'src/components/mitm/module-subscription-review-history.test.ts')"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check format and types
+        run: |
+          pnpm format:check
+          pnpm typecheck
+      - name: Run local review history tests
+        run: pnpm test src/components/mitm/module-subscription-review-history.test.ts

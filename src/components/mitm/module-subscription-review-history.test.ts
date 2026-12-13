@@ -75,6 +75,21 @@ describe('native module subscription review history', () => {
     ])
   })
 
+  it('rejects unknown change statuses without rewriting saved history', () => {
+    const storage = localStorageFixture()
+    saveReviewRecord(storage, 'profile-a', preview)
+    const before = storage.getItem()
+    const invalid = {
+      ...preview,
+      changes: [{ status: 'added' }, { status: 'synthetic-private-label' }],
+    } as unknown as typeof preview
+
+    expect(() => saveReviewRecord(storage, 'profile-a', invalid)).toThrow(
+      'Invalid local review record.',
+    )
+    expect(storage.getItem()).toBe(before)
+  })
+
   it('keeps only the numeric core of a version label', () => {
     const storage = localStorageFixture()
     saveReviewRecord(storage, 'profile-a', {
