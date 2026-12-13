@@ -1,0 +1,69 @@
+name: NetVerge Windows desktop MITM acceptance
+
+# Automatic desktop scenarios now run after the package job in
+# netverge-custom-core.yml, so they cannot pick a previous revision.
+on:
+  workflow_dispatch:
+    inputs:
+      package_run:
+        description: Successful Windows test-package run ID for the selected ref
+        required: true
+        type: string
+      package_name:
+        description: Exact Windows x64 ZIP artifact name for the selected ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [packaged, rewrite, editor-body, modules, modules-advanced]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - name: Check engine and acceptance JavaScript syntax
+        shell: bash
+        run: |
+          git ls-files -z -- 'engines/whistle/*.cjs' 'engines/mihomo-route/*.cjs' 'engines/mihomo-route-lab/*.cjs' 'engines/script-runner/*.cjs' |
+            while IFS= read -r -d '' file; do
+              echo "Checking $file"
+              node --check "$file"
+            done
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.package_run }}
+          name: ${{ inputs.package_name }}
+          path: desktop-artifact
+      - name: Verify DNS readiness and original-request match plan
+        run: node --test engines/whistle/windows-tun-dns-readiness.test.cjs engines/whistle/rewrite-plan.test.cjs
+      - name: Install TLS fixture dependencies
+        working-directory: engines/whistle
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Click the MITM service switch and verify native TLS after app restart
+        shell: pwsh
+        env:
+          TEST_PACKAGE_NAME: ${{ inputs.package_name }}
+        run: |
+          $package = (Resolve-Path -LiteralPath 'desktop-artifact').Path
+          $archive = Join-Path $package $env:TEST_PACKAGE_NAME
+          if (Test-Path -LiteralPath $archive -PathType Leaf) {
+            $package = Join-Path $env:RUNNER_TEMP 'netverge-desktop-package'
+            Expand-Archive -LiteralPath $archive -DestinationPath $package
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $package 'NetVerge-MITM.exe') -PathType Leaf)) {
+            throw 'The downloaded artifact does not contain the desktop test executable.'
+          }
+          node engines/mihomo-route/service/windows-desktop-e2e.cjs $package ${{ matrix.scenario }}

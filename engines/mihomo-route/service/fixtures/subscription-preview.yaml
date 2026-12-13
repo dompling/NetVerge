@@ -1,0 +1,21 @@
+kind: netverge-module
+schema: 1
+id: com.example.desktop-approval
+name: Subscription Preview Fixture
+version: '2.0'
+mitm:
+  hostnames: [api.example.test]
+rewrite:
+  - id: res-init
+    type: response-header
+    match: {host: api.example.test, path: /demo}
+    action: {set: {X-NetVerge-Test: candidate}}
+  - id: preview-asset
+    type: map-local
+    match: {host: api.example.test, path: /preview}
+    action: {file: assets/subscription-preview.json}
+scripts:
+  - id: preview-note
+    type: http-response
+    match: {host: api.example.test, path: /preview}
+    script: scripts/subscription-preview.js

@@ -9,7 +9,10 @@ import AdmZip from 'adm-zip'
 import { HttpsProxyAgent } from 'https-proxy-agent'
 import { extract } from 'tar'
 
-import { resolveServiceRelease } from './service-release.mjs'
+import {
+  productionServiceDependency,
+  resolveServiceRelease,
+} from './service-release.mjs'
 import { log_debug, log_error, log_info, log_success } from './utils.mjs'
 
 /** Prepares platform resources, caching versions and unchanged files unless `--force` is used. */
@@ -585,9 +588,7 @@ async function resolveServiceBundle() {
     path.join(cwd, 'src-tauri', 'Cargo.toml'),
     'utf8',
   )
-  const serviceDependency = cargoManifest
-    .split(/\r?\n/)
-    .find((line) => line.trimStart().startsWith('clash_verge_service_ipc ='))
+  const serviceDependency = productionServiceDependency(cargoManifest)
   const sourcePath = serviceDependency?.match(/\bpath\s*=\s*"([^"]+)"/)?.[1]
   if (sourcePath) {
     const manifest = path.resolve(cwd, 'src-tauri', sourcePath, 'Cargo.toml')

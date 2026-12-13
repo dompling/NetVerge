@@ -8,14 +8,19 @@ use std::{
 };
 use tauri::Manager as _;
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(windows, feature = "netverge-windows-test"))]
+pub static APP_ID: &str = crate::windows_package::TEST_ID;
+#[cfg(all(windows, feature = "netverge-windows-test"))]
+pub static BACKUP_DIR: &str = "netverge-mitm-test-backup";
+
+#[cfg(all(not(debug_assertions), not(all(windows, feature = "netverge-windows-test"))))]
 pub static APP_ID: &str = "io.github.clash-verge-rev.clash-verge-rev";
-#[cfg(not(debug_assertions))]
+#[cfg(all(not(debug_assertions), not(all(windows, feature = "netverge-windows-test"))))]
 pub static BACKUP_DIR: &str = "clash-verge-rev-backup";
 
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(all(windows, feature = "netverge-windows-test"))))]
 pub static APP_ID: &str = "io.github.clash-verge-rev.clash-verge-rev.dev";
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(all(windows, feature = "netverge-windows-test"))))]
 pub static BACKUP_DIR: &str = "clash-verge-rev-backup-dev";
 
 pub static CLASH_CONFIG: &str = "config.yaml";
@@ -120,7 +125,12 @@ pub fn service_path() -> Result<PathBuf> {
     Ok(res_dir.join("clash-verge-service"))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "netverge-windows-test"))]
+pub fn service_path() -> Result<PathBuf> {
+    anyhow::bail!("test clients do not invoke service installers; use the separate verified test-package tools")
+}
+
+#[cfg(all(windows, not(feature = "netverge-windows-test")))]
 pub fn service_path() -> Result<PathBuf> {
     let res_dir = app_resources_dir()?;
     Ok(res_dir.join("clash-verge-service.exe"))
@@ -238,12 +248,18 @@ fn sidecar_ipc_path_for(
 
 #[cfg(windows)]
 fn sidecar_ipc_path_for(_app_root: &std::path::Path, identity: &clash_verge_service_ipc::OwnerIdentity) -> PathBuf {
-    PathBuf::from(sidecar_pipe_name(identity, cfg!(debug_assertions)))
+    let flavor = if cfg!(feature = "netverge-windows-test") {
+        "netverge-test"
+    } else if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    };
+    PathBuf::from(sidecar_pipe_name(identity, flavor))
 }
 
 #[cfg(any(windows, test))]
-fn sidecar_pipe_name(identity: &clash_verge_service_ipc::OwnerIdentity, is_dev: bool) -> String {
-    let flavor = if is_dev { "dev" } else { "release" };
+fn sidecar_pipe_name(identity: &clash_verge_service_ipc::OwnerIdentity, flavor: &str) -> String {
     format!(
         r"\\.\pipe\verge-mihomo-sidecar-{flavor}-{}",
         clash_verge_service_ipc::owner_key(identity)
@@ -312,7 +328,13 @@ mod ipc_tests {
             path,
             Path::new(&format!(
                 r"\\.\pipe\verge-mihomo-sidecar-{}-{}",
-                if cfg!(debug_assertions) { "dev" } else { "release" },
+                if cfg!(feature = "netverge-windows-test") {
+                    "netverge-test"
+                } else if cfg!(debug_assertions) {
+                    "dev"
+                } else {
+                    "release"
+                },
                 clash_verge_service_ipc::owner_key(&identity)
             ))
         );
@@ -348,11 +370,11 @@ mod windows_pipe_name_tests {
         let owner_key = clash_verge_service_ipc::owner_key(&identity);
 
         assert_eq!(
-            sidecar_pipe_name(&identity, false),
+            sidecar_pipe_name(&identity, "release"),
             format!(r"\\.\pipe\verge-mihomo-sidecar-release-{owner_key}")
         );
         assert_eq!(
-            sidecar_pipe_name(&identity, true),
+            sidecar_pipe_name(&identity, "dev"),
             format!(r"\\.\pipe\verge-mihomo-sidecar-dev-{owner_key}")
         );
     }

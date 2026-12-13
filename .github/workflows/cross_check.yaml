@@ -2,9 +2,35 @@ name: Cross Platform Cargo Check
 
 on:
   workflow_dispatch:
-#   pull_request:
-#   push:
-# branches: [main, dev]
+    inputs:
+      include_linux:
+        description: 'Also run deferred Linux verification'
+        type: boolean
+        default: false
+        required: false
+  push:
+    branches: [feat/whistle-integration, feat/mitm-route-integration]
+    paths:
+      - 'src-tauri/**'
+      - 'src/services/bindings.ts'
+      - 'src/services/cmds.ts'
+      - 'src/components/setting/**'
+      - 'src/components/mitm/**'
+      - 'src/pages/**'
+      - 'src/assets/image/itemicon/mitm.svg'
+      - 'src/locales/**/settings.json'
+      - 'src/types/generated/i18n-*.ts'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - '.github/workflows/cross_check.yaml'
+
+# Only the latest push to this integration branch matters; preserve manual runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'latest-push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: read
@@ -17,16 +43,14 @@ jobs:
     # Treat all Rust compiler warnings as errors
     env:
       RUSTFLAGS: '-D warnings'
+      # CI checks and tests do not need full debug symbols; release profiles are unaffected.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+        include: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/feat/mitm-route-integration' && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"}]' || inputs.include_linux && '[{"os":"macos-latest","target":"aarch64-apple-darwin"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]' || '[{"os":"macos-latest","target":"aarch64-apple-darwin"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Repository
@@ -50,18 +74,98 @@ jobs:
         with:
           run_install: false
 
-      - name: Pnpm install and check
-        run: |
-          pnpm i
-          pnpm run prebuild ${{ matrix.target }}
+      # Keep native commands in separate steps. PowerShell may continue
+      # after a native executable returns nonzero, hiding an earlier failure.
+      - name: Install frontend dependencies
+        run: pnpm i
 
+      - name: Prepare target build
+        run: pnpm run prebuild ${{ matrix.target }}
+
+      - name: Verify frontend types (Windows)
+        if: runner.os == 'Windows'
+        run: pnpm typecheck
+
+      - name: Verify MITM frontend model (Windows)
+        if: runner.os == 'Windows'
+        run: pnpm test src/components/mitm/mitm-config-model.test.ts src/components/mitm/mitm-view-model.test.ts src/components/mitm/recent-request-export.test.ts
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-          save-if: false
+          prefix-key: 'netverge-ci-rust-v2'
+          key: '${{ matrix.os }}-${{ matrix.target }}'
+          workspaces: |
+            . -> target
+          save-if: ${{ github.ref == 'refs/heads/feat/whistle-integration' || github.ref == 'refs/heads/feat/mitm-route-integration' }}
+          cache-all-crates: true
+          cache-workspace-crates: false
+
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libgtk-3-dev libxslt1-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+          pkg-config --modversion glib-2.0 gtk+-3.0 webkit2gtk-4.1
 
       - name: Cargo Check (deny warnings)
         working-directory: src-tauri
         run: |
           cargo check --target ${{ matrix.target }} --workspace --all-features
+
+      - name: Run MITM Rust configuration unit tests
+        working-directory: src-tauri
+        run: |
+          cargo test -p clash-verge --lib --features clippy,netverge-windows-test --target ${{ matrix.target }} core::mitm::
+
+      - name: Verify normal Windows client is bound to the upstream service
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p clash-verge --lib --features clippy --target ${{ matrix.target }} windows_package::tests
+
+      - name: Verify isolated Windows client is bound to the fixture service
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p clash-verge --lib --features clippy,netverge-windows-test --target ${{ matrix.target }} windows_package::tests
+
+      - name: Run Rust workspace configuration unit tests
+        working-directory: src-tauri
+        run: |
+          cargo test -p clash-verge --lib --features clippy,netverge-windows-test --target ${{ matrix.target }} config::workspace::
+
+      - name: Generate native frontend contract (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+          test -f dist/index.html || printf '<!doctype html><title>contract</title>\n' > dist/index.html
+          pnpm gen:contract
+          git diff -- src/services/bindings.ts
+
+      - name: Provision frontend placeholder for contract generator
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          if [ ! -f dist/index.html ]; then
+            printf '<!doctype html><html><head></head><body></body></html>\n' > dist/index.html
+          fi
+
+      - name: Generate frontend contract for review
+        if: runner.os == 'macOS'
+        env:
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          pnpm gen:contract
+          git diff -- src/services/bindings.ts
+          pnpm typecheck
+          pnpm i18n:types
+          git diff --exit-code -- src/types/generated/i18n-keys.ts src/types/generated/i18n-resources.ts
+          pnpm test src/components/mitm/mitm-view-model.test.ts src/components/mitm/mitm-config-model.test.ts src/pages/navigation-meta.test.ts
+          pnpm arch:check
+
+      - name: Upload generated frontend contract
+        if: runner.os == 'macOS' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: netverge-frontend-contract
+          path: src/services/bindings.ts
+          if-no-files-found: error

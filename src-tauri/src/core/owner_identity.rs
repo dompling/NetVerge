@@ -55,6 +55,9 @@ fn windows_current_identity() -> Result<OwnerIdentity> {
 #[cfg(windows)]
 pub(crate) use windows_owner::{account_sid, current_sid as current_user_sid};
 
+#[cfg(all(windows, feature = "netverge-windows-test"))]
+pub(crate) use windows_owner::ca_storage::{ensure_private_ca_directory, verify_private_ca_storage};
+
 #[cfg(windows)]
 pub(crate) fn create_private_current_user_file(path: &Path) -> Result<std::fs::File> {
     windows_owner::create_private_file(path)
@@ -87,6 +90,9 @@ pub(crate) fn current_user_pipe_sddl() -> Result<String> {
 
 #[cfg(windows)]
 mod windows_owner {
+    #[cfg(feature = "netverge-windows-test")]
+    pub(crate) mod ca_storage;
+
     use anyhow::{Context as _, Result, bail};
     use clash_verge_logging::{Type, logging};
     use clash_verge_service_ipc::OWNER_TOKEN_FILE_NAME;
@@ -732,7 +738,10 @@ mod windows_owner {
 
     impl LocalSecurityDescriptor {
         fn from_sid(sid: &str) -> Result<Self> {
-            let sddl = format!("O:{sid}D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FA;;;BA)");
+            Self::from_sddl(&format!("O:{sid}D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FA;;;BA)"))
+        }
+
+        fn from_sddl(sddl: &str) -> Result<Self> {
             let mut wide: Vec<u16> = sddl.encode_utf16().collect();
             wide.push(0);
             let mut descriptor = std::ptr::null_mut();

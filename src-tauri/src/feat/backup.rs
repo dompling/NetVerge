@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use tokio::fs;
 use tristr::alias::String;
 
+mod local_restore;
+
 #[derive(Debug, Serialize, specta::Type)]
 pub struct LocalBackupFile {
     pub filename: String,
@@ -131,8 +133,13 @@ pub async fn delete_webdav_backup(filename: String) -> Result<()> {
     })
 }
 
+enum RestoreSource {
+    Local,
+    WebDav,
+}
+
 /// Backup creation strips the WebDAV credentials, so the live ones are kept.
-async fn restore_backup_archive(path: PathBuf) -> Result<()> {
+async fn restore_backup_archive(path: PathBuf, source: RestoreSource) -> Result<()> {
     let (webdav_url, webdav_username, webdav_password) = {
         let verge = Config::verge().await;
         let verge = verge.latest_arc();
@@ -147,8 +154,19 @@ async fn restore_backup_archive(path: PathBuf) -> Result<()> {
     AsyncHandler::spawn_blocking(move || -> Result<()> {
         let file = std::fs::File::open(&path)?;
         let mut zip = zip::ZipArchive::new(file)?;
-        zip.extract(&home_dir)?;
-        Ok(())
+        let mut local_paths = Vec::new();
+        for index in 0..zip.len() {
+            let entry = zip.by_index(index)?;
+            let name = entry.name()?;
+            crate::core::mitm::validate_backup_entry(name.as_ref(), entry.unix_mode())?;
+            local_paths.push(local_restore::entry_path(name.as_ref())?);
+        }
+        match source {
+            RestoreSource::Local | RestoreSource::WebDav => local_restore::extract(&home_dir, &local_paths, |stage| {
+                zip.extract(stage)?;
+                Ok(())
+            }),
+        }
     })
     .await
     .map_err(|join| anyhow!("backup extraction task failed: {join}"))??;
@@ -175,7 +193,7 @@ pub async fn restore_webdav_backup(filename: String) -> Result<()> {
             err
         })?;
 
-    let res = restore_backup_archive(backup_storage_path.clone()).await;
+    let res = restore_backup_archive(backup_storage_path.clone(), RestoreSource::WebDav).await;
     let _ = backup_storage_path.remove_if_exists().await;
     res
 }
@@ -342,7 +360,7 @@ pub async fn restore_local_backup(filename: String) -> Result<()> {
         return Err(anyhow!("Backup file not found: {}", filename));
     }
 
-    restore_backup_archive(target_path).await
+    restore_backup_archive(target_path, RestoreSource::Local).await
 }
 
 #[tracing::instrument(skip_all, level = "info", fields(filename = %filename, destination = %destination))]

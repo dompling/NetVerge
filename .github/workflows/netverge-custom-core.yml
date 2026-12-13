@@ -1,0 +1,337 @@
+name: NetVerge custom Mihomo build
+on:
+  push:
+    branches: [feat/mitm-route-integration]
+    paths:
+      - 'engines/mihomo-route/**'
+      - 'engines/script-runner/**'
+      - 'engines/whistle/windows-tun-dns-readiness*.cjs'
+      - 'engines/whistle/mitm-lab.cjs'
+      - 'src/pages/mitm.tsx'
+      - '.github/workflows/netverge-windows-desktop-e2e.yml'
+      - 'src/components/mitm/recent-requests.tsx'
+      - 'src/components/mitm/recent-request-export.ts'
+      - 'src/components/mitm/recent-request-export.test.ts'
+      - 'src/components/mitm/mitm-config-model.ts'
+      - 'src-tauri/src/cmd/mitm.rs'
+      - 'src-tauri/src/ipc.rs'
+      - 'src-tauri/src/windows_package.rs'
+      - 'src/components/mitm/response-rule-editor.tsx'
+      - 'src/components/mitm/rewrite-rule-model.ts'
+      - 'src/components/mitm/module-list-card.tsx'
+      - 'src-tauri/src/core/mitm/rewrite.rs'
+      - 'src-tauri/src/core/mitm/module_yaml.rs'
+      - 'src-tauri/src/core/mitm/module_discovery.rs'
+      - 'src-tauri/src/core/mitm/module_manifest.rs'
+      - 'src-tauri/src/core/mitm/module_manifest/**'
+      - 'src-tauri/src/core/mitm/module_manager.rs'
+      - 'src-tauri/src/core/mitm/module_manager/**'
+      - 'src-tauri/src/core/mitm/url_regex.rs'
+      - 'src-tauri/src/core/mitm/route_runtime.rs'
+      - 'src-tauri/src/core/mitm/trust.rs'
+      - 'src-tauri/src/config/workspace.rs'
+      - 'src-tauri/src/config/profiles.rs'
+      - 'src-tauri/src/config/prfitem.rs'
+      - 'src-tauri/src/core/mitm/route_runtime/installed_service.rs'
+      - 'src-tauri/src/core/mitm/service_generation.rs'
+      - 'src-tauri/src/core/mitm/service_pipe.rs'
+      - 'src-tauri/src/core/mitm/control_http.rs'
+      - 'src-tauri/src/core/mitm/controller_state.rs'
+      - 'src-tauri/src/core/mitm/service_restore.rs'
+      - 'engines/mihomo-route-lab/install-adapter-type-lab.cjs'
+      - 'engines/whistle/windows-tun-lab.cjs'
+      - 'engines/whistle/route-worker.cjs'
+      - 'engines/whistle/script-bridge*.cjs'
+      - 'engines/whistle/request-script*.cjs'
+      - 'engines/whistle/response-script.test.cjs'
+      - 'engines/whistle/rewrite-rules.cjs'
+      - 'engines/whistle/url-regex.cjs'
+      - 'engines/whistle/rewrite-plan.test.cjs'
+      - 'engines/whistle/body-rewrite.cjs'
+      - 'engines/whistle/local-response.cjs'
+      - 'engines/whistle/body-rewrite-flush.test.cjs'
+      - 'engines/whistle/ca-integrity.cjs'
+      - 'engines/whistle/package.json'
+      - '.github/workflows/netverge-custom-core.yml'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Native build platform
+        type: choice
+        default: windows-latest
+        options: [windows-latest, macos-15, macos-15-intel, all]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && 'latest-push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.platform == 'all' && '["windows-latest","macos-15","macos-15-intel"]' || github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.platform) || '["windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: netverge
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: MetaCubeX/mihomo
+          ref: 0455d0d28c4526937380505153e65a843d8612e8
+          path: mihomo-source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          cache-dependency-path: mihomo-source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.3'
+      - name: Check engine and acceptance JavaScript syntax
+        shell: bash
+        working-directory: netverge
+        run: |
+          git ls-files -z -- 'engines/whistle/*.cjs' 'engines/mihomo-route/*.cjs' 'engines/mihomo-route-lab/*.cjs' 'engines/script-runner/*.cjs' |
+            while IFS= read -r -d '' file; do
+              echo "Checking $file"
+              node --check "$file"
+            done
+      - name: Verify streamed response body rewriting
+        working-directory: netverge
+        run: node --test engines/whistle/body-rewrite-flush.test.cjs engines/whistle/rewrite-plan.test.cjs engines/whistle/script-bridge.test.cjs engines/whistle/request-script.test.cjs engines/whistle/response-script.test.cjs
+      - name: Install pinned core source
+        shell: bash
+        run: |
+          test "$(git -C mihomo-source rev-parse HEAD)" = 0455d0d28c4526937380505153e65a843d8612e8
+          mkdir -p mihomo-source/routelease mihomo-source/netvergecontrol
+          cp netverge/engines/mihomo-route/routelease/lease.go mihomo-source/routelease/
+          cp netverge/engines/mihomo-route/control/controller.go mihomo-source/netvergecontrol/
+          cp netverge/engines/mihomo-route/tunnel/netverge_route_hook.go mihomo-source/tunnel/
+          node netverge/engines/mihomo-route-lab/install-adapter-type-lab.cjs mihomo-source
+          node netverge/engines/mihomo-route/install-tunnel-hook.cjs mihomo-source
+          node netverge/engines/mihomo-route/install-core-control.cjs mihomo-source
+          gofmt -w mihomo-source/main.go mihomo-source/adapter/outbound/base.go mihomo-source/tunnel/tunnel.go mihomo-source/tunnel/netverge_route_hook.go mihomo-source/routelease/lease.go mihomo-source/netvergecontrol/controller.go
+      - name: Build custom engine
+        shell: bash
+        working-directory: mihomo-source
+        env:
+          CGO_ENABLED: '0'
+          GOAMD64: v1
+        run: |
+          mkdir -p ../artifact
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          version="netverge-${GITHUB_SHA:0:12}"
+          go build -tags with_gvisor -trimpath -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=$version" -o "../artifact/mihomo-netverge$ext" .
+          "../artifact/mihomo-netverge$ext" -v
+          node ../netverge/engines/mihomo-route/smoke-core.cjs "../artifact/mihomo-netverge$ext"
+      - name: Test isolated Windows service pipe bootstrap
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: mihomo-source
+        env:
+          CGO_ENABLED: '0'
+          GOAMD64: v1
+        run: |
+          node ../netverge/engines/mihomo-route/service/install.cjs .
+          gofmt -w hub/route/server.go hub/route/netverge_service_pipe_lab.go
+          mkdir -p ../service-lab
+          go build -tags "with_gvisor netverge_service_lab" -trimpath -o ../service-lab/mihomo-service-lab.exe .
+          node ../netverge/engines/mihomo-route/service/smoke.cjs ../artifact/mihomo-netverge.exe ../service-lab/mihomo-service-lab.exe
+      - name: Set up Rust for isolated service integration
+        if: runner.os == 'Windows'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Whistle for the service integration
+        if: runner.os == 'Windows'
+        working-directory: netverge/engines/whistle
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Exercise actual upstream service watchdog from Rust
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          $core = Join-Path $env:GITHUB_WORKSPACE 'service-lab/mihomo-service-lab.exe'
+          $worker = Join-Path $env:GITHUB_WORKSPACE 'netverge/engines/whistle/route-worker.cjs'
+          $manifest = 'netverge/engines/mihomo-route/service/rust-lab/Cargo.toml'
+          # The service v2.8.1 lock pins this compatible logging revision.
+          # A fresh independent workspace otherwise follows tracing-estuary main (flexi_logger 0.32).
+          cargo generate-lockfile --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo update --manifest-path $manifest -p tracing-estuary --precise dbfce033fa4cff8f936f3e7c2282af1277546f3c
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo run --locked --manifest-path $manifest -- "$core" "$worker"
+      - uses: actions/checkout@v7
+        if: runner.os == 'Windows'
+        with:
+          repository: clash-verge-rev/clash-verge-service-ipc
+          ref: 9d4ea7d27fb3c43804bd18f3bb3b686528763239
+          path: service-source
+          persist-credentials: false
+      - name: Verify Windows development service installation and guarded core recovery
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          $patch = Join-Path $env:GITHUB_WORKSPACE 'netverge/engines/mihomo-route/service/windows-install.patch'
+          git -C service-source apply --whitespace=error $patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --manifest-path service-source/Cargo.toml --features standalone,client,development-channel --bin clash-verge-service --bin clash-verge-service-install --bin clash-verge-service-uninstall
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $worker = Join-Path $env:GITHUB_WORKSPACE 'netverge/engines/whistle/route-worker.cjs'
+          & ./netverge/engines/mihomo-route/service/test-windows-install.ps1 -BuildDirectory './service-source/target/debug' -GuardedCore './service-lab/mihomo-service-lab.exe' -Worker $worker
+      - name: Stage Windows test package components and a previous-version fixture
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: mihomo-source
+        env:
+          CGO_ENABLED: '0'
+          GOAMD64: v1
+        run: |
+          mkdir -p ../windows-mitm-components
+          cp ../artifact/mihomo-netverge.exe ../windows-mitm-components/verge-mihomo.exe
+          cp ../service-lab/mihomo-service-lab.exe ../windows-mitm-components/netverge-mihomo-service.exe
+          cp ../service-source/target/debug/clash-verge-service{,-install,-uninstall}.exe ../windows-mitm-components/
+          go build -tags "with_gvisor netverge_service_lab" -trimpath -ldflags "-X github.com/metacubex/mihomo/constant.Version=netverge-rollback-fixture" -o ../windows-mitm-components/previous-core.exe .
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-mitm-components
+          path: windows-mitm-components/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihomo-netverge-${{ matrix.os }}-${{ github.sha }}
+          path: artifact/
+          if-no-files-found: error
+  windows-test-package:
+    name: Build and verify Windows x64 MITM test package
+    needs: core
+    if: github.event_name == 'push' || inputs.platform == 'windows-latest' || inputs.platform == 'all'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_INCREMENTAL: '0'
+      HUSKY: 0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-mitm-components
+          path: windows-mitm-components
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: 'netverge-windows-mitm-test-package-v1'
+          cache-all-crates: true
+          cache-workspace-crates: false
+      - name: Build the isolated desktop client
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run prebuild x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec tauri build --no-bundle --features netverge-windows-test --target x86_64-pc-windows-msvc --config ./engines/mihomo-route/service/windows-test-tauri.json
+      - name: Verify actual desktop identity before assembling the test package
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/clash-verge.exe").Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--verify-test-package-isolation' -PassThru
+          if (!$p.WaitForExit(15000)) { $p.Kill(); throw 'Test desktop did not exit during identity preflight' }
+          if ($p.ExitCode -ne 0) { throw 'Refusing to package a desktop without an isolated test service identity' }
+      - name: Build the contained script launcher for the test package
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path engines/script-runner/windows-job/Cargo.toml --target-dir engines/script-runner/windows-job/target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify install, upgrade and rollback from the extracted Windows test package
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE "NetVerge-MITM-Test-Windows-x64-$($env:GITHUB_SHA.Substring(0, 7)).zip"
+          $scripts = Join-Path $env:GITHUB_WORKSPACE 'engines/mihomo-route/service'
+          $components = Join-Path $env:GITHUB_WORKSPACE 'windows-mitm-components'
+          $desktop = Join-Path $env:GITHUB_WORKSPACE 'target/x86_64-pc-windows-msvc/release/clash-verge.exe'
+          & "$scripts/package-windows-mitm.ps1" -SourceRoot $env:GITHUB_WORKSPACE -Components $components -Desktop $desktop -Archive $archive
+          & "$scripts/test-windows-package.ps1" -Archive $archive -PreviousCore "$components/previous-core.exe"
+      - name: Confirm ordinary release EXE refuses test preflight without starting a service
+        shell: pwsh
+        run: |
+          # The test ZIP is already assembled and verified; this ordinary build is never packaged.
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
+          cargo build --locked --release -p clash-verge --bin clash-verge --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path 'target/x86_64-pc-windows-msvc/release/clash-verge.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--verify-test-package-isolation' -PassThru
+          if (!$p.WaitForExit(15000)) { $p.Kill(); throw 'Ordinary desktop entered startup during test preflight' }
+          if ($p.ExitCode -ne 78) { throw "Ordinary desktop did not report its verified non-test identity: $($p.ExitCode)" }
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
+          Write-Host 'PASS: ordinary release EXE verified its product identity and refused test preflight'
+      - uses: actions/upload-artifact@v7
+        with:
+          path: NetVerge-MITM-Test-Windows-x64-*.zip
+          archive: false
+          if-no-files-found: error
+
+  windows-rewrite-editor:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [packaged, rewrite, editor-body, modules, modules-advanced]
+    needs: windows-test-package
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: NetVerge-MITM-Test-Windows-x64-*.zip
+          merge-multiple: true
+          path: desktop-artifact
+      - name: Verify DNS readiness and original-request match plan
+        run: node --test engines/whistle/windows-tun-dns-readiness.test.cjs engines/whistle/rewrite-plan.test.cjs
+      - name: Install probe dependencies
+        working-directory: engines/whistle
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Verify same-revision packaged desktop through Windows UI and TLS
+        shell: pwsh
+        run: |
+          $package = (Resolve-Path desktop-artifact).Path
+          $zip = Get-ChildItem $package -Filter 'NetVerge-MITM-Test-Windows-x64-*.zip' | Select-Object -First 1
+          if ($zip) {
+            $package = Join-Path $env:RUNNER_TEMP 'netverge-rewrite-editor'
+            Expand-Archive -LiteralPath $zip.FullName -DestinationPath $package
+          }
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
+          node engines/mihomo-route/service/windows-desktop-e2e.cjs $package ${{ matrix.scenario }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & './engines/mihomo-route/service/assert-product-namespace-unused.ps1'
