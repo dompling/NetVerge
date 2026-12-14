@@ -1,6 +1,11 @@
 name: NetVerge macOS unsigned DMG
 
 on:
+  push:
+    branches:
+      - tmp/macos-unsigned-dmg
+    paths:
+      - '.github/workflows/netverge-macos-unsigned-dmg.yml'
   workflow_dispatch:
 
 permissions:
@@ -79,8 +84,12 @@ jobs:
         with:
           tag_name: macos-test-1762c6d
           target_commitish: ${{ github.sha }}
-          name: NetVerge macOS test build (1762c6d, unsigned)
-          body: Ad-hoc signed test build for local macOS validation.
+          name: NetVerge macOS test build (1762c6db, unsigned)
+          body: |
+            Ad-hoc signed test build for local macOS validation.
+            Built on top of integration 1762c6db (dev fully merged, 0 commits behind).
+            Not a release build: no Apple Developer ID, no notarization, no updater artifacts.
+            On first launch macOS will block it - right-click the app and choose Open.
           files: release-assets/*.dmg
           fail_on_unmatched_files: true
           prerelease: true
