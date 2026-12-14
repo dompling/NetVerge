@@ -1,6 +1,28 @@
 use super::script_authorization::request_gate::{self, Context as GateContext, RequestScope};
 use super::*;
 
+#[cfg(all(target_os = "macos", feature = "netverge-macos-module-test"))]
+#[tokio::test]
+async fn macos_test_build_manages_modules_without_authorizing_execution() -> Result<()> {
+    assert!(module_management_available());
+    assert!(!super::super::route_runtime::requested());
+    assert!(module_hostnames().await?.is_empty());
+    for authorized in [true, false] {
+        let Err(error) = set_script_authorization(
+            "prof-test".into(),
+            "com.example.script".into(),
+            "a".repeat(64),
+            authorized,
+        )
+        .await
+        else {
+            anyhow::bail!("macOS unexpectedly accepted the script command");
+        };
+        assert_eq!(error.to_string(), "MITM module script execution is unavailable");
+    }
+    Ok(())
+}
+
 #[test]
 fn discovers_validates_approves_preserves_on_edit_and_switches_profiles() -> Result<()> {
     let rev = SNAPSHOT_REVISION.fetch_add(1, Ordering::Relaxed);

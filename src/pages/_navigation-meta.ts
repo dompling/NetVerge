@@ -14,6 +14,10 @@ export const navigationItems = {
   },
   rules: { label: 'layout.components.navigation.tabs.rules', path: '/rules' },
   mitm: { label: 'settings.mitm.title', path: '/mitm' },
+  moduleManagement: {
+    label: 'settings.moduleManagement.title',
+    path: '/module-management',
+  },
   logs: { label: 'layout.components.navigation.tabs.logs', path: '/logs' },
   unlock: {
     label: 'layout.components.navigation.tabs.unlock',
@@ -28,7 +32,8 @@ export const navigationItems = {
 // Keep the experimental desktop feature out of Linux navigation until supported.
 export function isNavigationItemAvailable(path: string, platform: string) {
   return (
-    path !== navigationItems.mitm.path ||
+    (path !== navigationItems.mitm.path &&
+      path !== navigationItems.moduleManagement.path) ||
     platform === 'windows' ||
     platform === 'macos'
   )

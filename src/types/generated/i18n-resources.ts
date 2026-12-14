@@ -1427,6 +1427,86 @@ export interface TranslationResources {
           title: string
         }
       }
+      moduleManagement: {
+        actionError: string
+        active: string
+        added: string
+        anyMethod: string
+        anyPath: string
+        approve: string
+        approvedSha: string
+        authorize: string
+        authorizeTitle: string
+        baseline: string
+        bodyAccess: string
+        cancel: string
+        changeCounts: string
+        changed: string
+        changeEntry: string
+        close: string
+        closeHistory: string
+        closePreview: string
+        consentGranted: string
+        consentNotReady: string
+        consentRequired: string
+        counts: string
+        diagnostic: string
+        disable: string
+        disabled: string
+        enable: string
+        fetch: string
+        fetching: string
+        historicalBaseline: string
+        history: string
+        historyError: string
+        historyLimit: string
+        historyOnly: string
+        historyTitle: string
+        list: string
+        loading: string
+        macLocalOnly: string
+        manifestSha: string
+        manifestUrl: string
+        missingHosts: string
+        noApproved: string
+        noBaseline: string
+        noBody: string
+        noChanges: string
+        noHistoricalBaseline: string
+        noModules: string
+        noProfile: string
+        noReviews: string
+        notDownloaded: string
+        noVersion: string
+        noWorkspace: string
+        preview: string
+        previewError: string
+        previewHelp: string
+        previewTitle: string
+        previousContent: string
+        proposed: string
+        readError: string
+        refresh: string
+        regex: string
+        removed: string
+        restore: string
+        reviewConsent: string
+        reviewSource: string
+        revoke: string
+        saved: string
+        savedRecords: string
+        saveError: string
+        saveRecord: string
+        scriptUnsupported: string
+        scriptWarning: string
+        subscription: string
+        timeout: string
+        title: string
+        unapproved: string
+        unavailable: string
+        unverified: string
+        update_pending: string
+      }
       page: {
         actions: {
           github: string

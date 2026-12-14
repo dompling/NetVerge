@@ -1,4 +1,5 @@
 import DnsOutlinedIcon from '@mui/icons-material/DnsOutlined'
+import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined'
 import ForkRightOutlinedIcon from '@mui/icons-material/ForkRightOutlined'
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
 import LanguageOutlinedIcon from '@mui/icons-material/LanguageOutlined'
@@ -25,6 +26,7 @@ import ConnectionsPage from './connections'
 import HomePage from './home'
 import LogsPage from './logs'
 import MitmPage from './mitm'
+import ModuleManagementPage from './module-management'
 import ProfilePage from './profiles'
 import ProxyPage from './proxies'
 import RulesPage from './rules'
@@ -68,6 +70,14 @@ const allNavItems: NavigationItem[] = [
     ...navigationItems.mitm,
     icon: [<SecurityOutlinedIcon key="mui" />, <MitmSvg key="svg" />],
     Component: MitmPage,
+  },
+  {
+    ...navigationItems.moduleManagement,
+    icon: [
+      <ExtensionOutlinedIcon key="mui" />,
+      <ExtensionOutlinedIcon key="svg" />,
+    ],
+    Component: ModuleManagementPage,
   },
   {
     ...navigationItems.logs,

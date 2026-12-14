@@ -19,6 +19,7 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 # Only the separate Windows test package uses the client matching its fixture service.
 netverge-windows-test = ["dep:netverge_test_service_ipc"]
+netverge-macos-module-test = []
 tauri-dev = ["dep:tauri-plugin-devtools"]
 tokio-trace = ["clash-verge-logging/tokio-trace"]
 chrome-trace = ["clash-verge-logging/chrome-trace"]

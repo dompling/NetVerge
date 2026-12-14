@@ -14,6 +14,7 @@ import {
   Typography,
 } from '@mui/material'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import type { DiscoveredModulePreview } from '@/services/bindings'
@@ -24,36 +25,60 @@ import {
   setMitmScriptAuthorization,
 } from '@/services/cmds'
 
-import { errorDetail } from './rewrite-rule-model'
+const MITM_MODULES_KEY = 'mitm-profile-modules'
 
-export const MITM_MODULES_KEY = 'mitm-profile-modules'
-
-const STATE_LABELS: Record<DiscoveredModulePreview['state'], string> = {
-  unapproved: 'Pending approval',
-  active: 'Active',
-  disabled: 'Disabled',
-  update_pending: 'Modified (review required)',
-}
-
-export function ModuleListCard() {
+export function ModuleListCard({
+  profileUid,
+  canRunScripts,
+}: {
+  profileUid: string
+  canRunScripts: boolean
+}) {
+  const { t } = useTranslation()
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [actionError, setActionError] = useState('')
+  const [actionError, setActionError] = useState(false)
   const [review, setReview] = useState<{
     profileUid: string
     module: DiscoveredModulePreview
   } | null>(null)
-  const { data, mutate } = useSWR(MITM_MODULES_KEY, getMitmProfileModules, {
-    revalidateOnMount: true,
-    revalidateOnFocus: true,
-    shouldRetryOnError: false,
-  })
+  const { data, error, mutate } = useSWR(
+    [MITM_MODULES_KEY, profileUid],
+    () => getMitmProfileModules(),
+    {
+      shouldRetryOnError: false,
+    },
+  )
 
-  if (
-    !data ||
-    (!data.profileUid && !data.modules.length && !data.diagnostics.length)
-  ) {
-    return null
-  }
+  if (error)
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button onClick={() => void mutate()}>
+            {t('settings.moduleManagement.refresh')}
+          </Button>
+        }
+      >
+        {t('settings.moduleManagement.readError')}
+      </Alert>
+    )
+  if (!data)
+    return (
+      <Alert severity="info">{t('settings.moduleManagement.loading')}</Alert>
+    )
+  if (data.profileUid !== profileUid)
+    return (
+      <Alert
+        severity="info"
+        action={
+          <Button onClick={() => void mutate()}>
+            {t('settings.moduleManagement.refresh')}
+          </Button>
+        }
+      >
+        {t('settings.moduleManagement.noWorkspace')}
+      </Alert>
+    )
 
   const updateApproval = async (
     mod: DiscoveredModulePreview,
@@ -61,7 +86,7 @@ export function ModuleListCard() {
   ) => {
     if (!data.profileUid) return
     setBusyId(mod.id)
-    setActionError('')
+    setActionError(false)
     try {
       const updated = await setMitmModuleApproval(
         data.profileUid,
@@ -70,8 +95,8 @@ export function ModuleListCard() {
         enabled,
       )
       await mutate(updated, { revalidate: false })
-    } catch (err) {
-      setActionError(errorDetail(err))
+    } catch {
+      setActionError(true)
     } finally {
       setBusyId(null)
     }
@@ -86,7 +111,7 @@ export function ModuleListCard() {
   const revertApproval = async (mod: DiscoveredModulePreview) => {
     if (!data.profileUid || !mod.approvedSha256) return
     setBusyId(mod.id)
-    setActionError('')
+    setActionError(false)
     try {
       const updated = await revertMitmModuleApproval(
         data.profileUid,
@@ -94,8 +119,8 @@ export function ModuleListCard() {
         mod.approvedSha256,
       )
       await mutate(updated, { revalidate: false })
-    } catch (err) {
-      setActionError(errorDetail(err))
+    } catch {
+      setActionError(true)
     } finally {
       setBusyId(null)
     }
@@ -106,9 +131,10 @@ export function ModuleListCard() {
     mod: DiscoveredModulePreview,
     authorized: boolean,
   ) => {
-    if (data.profileUid !== profileUid || busyId !== null) return
+    if (!canRunScripts || data.profileUid !== profileUid || busyId !== null)
+      return
     setBusyId(mod.id)
-    setActionError('')
+    setActionError(false)
     setReview(null)
     try {
       const updated = await setMitmScriptAuthorization(
@@ -118,8 +144,8 @@ export function ModuleListCard() {
         authorized,
       )
       await mutate(updated, { revalidate: false })
-    } catch (err) {
-      setActionError(errorDetail(err))
+    } catch {
+      setActionError(true)
     } finally {
       setBusyId(null)
     }
@@ -129,15 +155,26 @@ export function ModuleListCard() {
     <Card variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1.5}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          Profile Modules
+          {t('settings.moduleManagement.list')}
         </Typography>
-        {actionError && <Alert severity="error">{actionError}</Alert>}
+        {actionError && (
+          <Alert severity="error">
+            {t('settings.moduleManagement.actionError')}
+          </Alert>
+        )}
+        {!data.modules.length && (
+          <Alert severity="info">
+            {t('settings.moduleManagement.noModules')}
+          </Alert>
+        )}
         {data.diagnostics.map((diag) => (
           <Alert
             key={`${diag.manifestPath}:${diag.line ?? 0}:${diag.message}`}
             severity="warning"
           >
-            {`${diag.manifestPath}${diag.line ? `:${diag.line}` : ''} — ${diag.message}`}
+            {t('settings.moduleManagement.diagnostic', {
+              location: `${diag.manifestPath}${diag.line ? `:${diag.line}` : ''}`,
+            })}
           </Alert>
         ))}
         {data.modules.map((mod, idx) => {
@@ -167,7 +204,10 @@ export function ModuleListCard() {
                     component="div"
                     color="text.secondary"
                   >
-                    {`Rewrites: ${mod.rewriteCount} · Scripts: ${mod.scriptCount}`}
+                    {t('settings.moduleManagement.counts', {
+                      rules: mod.rewriteCount,
+                      scripts: mod.scriptCount,
+                    })}
                   </Typography>
                 </Box>
                 <Stack
@@ -175,14 +215,17 @@ export function ModuleListCard() {
                   spacing={1}
                   sx={{ alignItems: 'center' }}
                 >
-                  <Chip size="small" label={STATE_LABELS[mod.state]} />
+                  <Chip
+                    size="small"
+                    label={t(`settings.moduleManagement.${mod.state}`)}
+                  />
                   {needsApproval && mod.enabled && (
                     <Button
                       size="small"
                       disabled={busyId !== null}
                       onClick={() => void updateApproval(mod, false)}
                     >
-                      Disable
+                      {t('settings.moduleManagement.disable')}
                     </Button>
                   )}
                   {canRevert(mod) && (
@@ -191,7 +234,7 @@ export function ModuleListCard() {
                       disabled={busyId !== null}
                       onClick={() => void revertApproval(mod)}
                     >
-                      Restore previous
+                      {t('settings.moduleManagement.restore')}
                     </Button>
                   )}
                   {needsApproval ? (
@@ -201,14 +244,18 @@ export function ModuleListCard() {
                       disabled={busyId !== null}
                       onClick={() => void updateApproval(mod, true)}
                     >
-                      Approve
+                      {t('settings.moduleManagement.approve')}
                     </Button>
                   ) : (
                     <Switch
                       checked={mod.enabled}
                       disabled={busyId !== null}
                       slotProps={{
-                        input: { 'aria-label': `Enable module ${mod.id}` },
+                        input: {
+                          'aria-label': t('settings.moduleManagement.enable', {
+                            id: mod.id,
+                          }),
+                        },
                       }}
                       onChange={(_, checked) =>
                         void updateApproval(mod, checked)
@@ -224,19 +271,23 @@ export function ModuleListCard() {
                   sx={{ alignItems: 'center', flexWrap: 'wrap' }}
                 >
                   <Typography variant="caption" color="text.secondary">
-                    {mod.scriptAuthorized
-                      ? 'Script consent granted for this session.'
-                      : 'Script execution requires separate session consent.'}
+                    {!canRunScripts
+                      ? t('settings.moduleManagement.scriptUnsupported')
+                      : mod.scriptAuthorized
+                        ? t('settings.moduleManagement.consentGranted')
+                        : t('settings.moduleManagement.consentRequired')}
                   </Typography>
                   <Button
                     size="small"
                     disabled={
                       busyId !== null ||
-                      (!mod.scriptAuthorized && !mod.scriptAuthorizationReady)
+                      (canRunScripts &&
+                        !mod.scriptAuthorized &&
+                        !mod.scriptAuthorizationReady)
                     }
                     onClick={() => {
                       if (!data.profileUid) return
-                      if (mod.scriptAuthorized) {
+                      if (canRunScripts && mod.scriptAuthorized) {
                         void updateScriptAuthorization(
                           data.profileUid,
                           mod,
@@ -247,21 +298,24 @@ export function ModuleListCard() {
                       }
                     }}
                   >
-                    {mod.scriptAuthorized
-                      ? 'Revoke script consent'
-                      : 'Review script consent'}
+                    {!canRunScripts
+                      ? t('settings.moduleManagement.reviewSource')
+                      : mod.scriptAuthorized
+                        ? t('settings.moduleManagement.revoke')
+                        : t('settings.moduleManagement.reviewConsent')}
                   </Button>
-                  {!mod.scriptAuthorizationReady && (
+                  {canRunScripts && !mod.scriptAuthorizationReady && (
                     <Typography variant="caption" color="text.secondary">
-                      Approve the current module, verify its pinned sources and
-                      enable its MITM hosts first.
+                      {t('settings.moduleManagement.consentNotReady')}
                     </Typography>
                   )}
                 </Stack>
               )}
               {mod.missingMitmHostnames.length > 0 && (
                 <Alert severity="info">
-                  {`Proposed MITM hostnames not yet enabled: ${mod.missingMitmHostnames.join(', ')}`}
+                  {t('settings.moduleManagement.missingHosts', {
+                    hosts: mod.missingMitmHostnames.join(', '),
+                  })}
                 </Alert>
               )}
             </Stack>
@@ -274,27 +328,22 @@ export function ModuleListCard() {
         fullWidth
         maxWidth="sm"
       >
-        <DialogTitle>Authorize module scripts</DialogTitle>
+        <DialogTitle>
+          {t(
+            canRunScripts
+              ? 'settings.moduleManagement.authorizeTitle'
+              : 'settings.moduleManagement.reviewSource',
+          )}
+        </DialogTitle>
         <DialogContent>
           {review && (
             <Stack spacing={1.5}>
               <Alert severity="warning">
-                Review the exact local source before consenting. Scripts may
-                read matched HTTP metadata and, when requested, body content.
-                This build executes the first authorized matching request-body
-                script for bounded UTF-8 JSON or plain-text POST, PUT or PATCH
-                requests; metadata-only scripts for body-less GET, HEAD, OPTIONS
-                or DELETE requests; and the first matching script for
-                fixed-length UTF-8 JSON or plain-text 2xx responses (identity,
-                gzip, deflate, Brotli or Zstd where supported), plus
-                metadata-only scripts for HEAD and 204/205/304 responses. A
-                modified compressed response is sent uncompressed. URL regex
-                uses the bounded rewrite matcher on the original URL. Script
-                metadata includes $script, $request.id and the actual runtime OS
-                ($environment.system). Only X-Custom-* header patches are
-                supported (up to four, non-sensitive names). URL changes, header
-                removal and streaming bodies are not supported yet. Consent
-                expires on profile switch or app restart.
+                {t(
+                  canRunScripts
+                    ? 'settings.moduleManagement.scriptWarning'
+                    : 'settings.moduleManagement.scriptUnsupported',
+                )}
               </Alert>
               <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
                 {review.module.id} · {review.module.version} · SHA256:{' '}
@@ -306,12 +355,15 @@ export function ModuleListCard() {
                     {script.id} · {script.phase}
                   </Typography>
                   <Typography variant="caption" component="div">
-                    {script.method ?? 'Any method'} · {script.host}
-                    {script.path ?? ' (any path)'}
+                    {script.method ?? t('settings.moduleManagement.anyMethod')}{' '}
+                    · {script.host}
+                    {script.path ?? t('settings.moduleManagement.anyPath')}
                   </Typography>
                   {script.regex && (
                     <Typography variant="caption" component="div">
-                      URL regex: {script.regex}
+                      {t('settings.moduleManagement.regex', {
+                        regex: script.regex,
+                      })}
                     </Typography>
                   )}
                   <Typography variant="caption" component="div">
@@ -319,9 +371,14 @@ export function ModuleListCard() {
                   </Typography>
                   <Typography variant="caption" component="div">
                     {script.requiresBody
-                      ? `Body access up to ${script.maxSize} bytes`
-                      : 'No body access'}{' '}
-                    · {script.timeout}s timeout
+                      ? t('settings.moduleManagement.bodyAccess', {
+                          bytes: script.maxSize,
+                        })
+                      : t('settings.moduleManagement.noBody')}{' '}
+                    ·{' '}
+                    {t('settings.moduleManagement.timeout', {
+                      seconds: script.timeout,
+                    })}
                   </Typography>
                 </Box>
               ))}
@@ -329,25 +386,33 @@ export function ModuleListCard() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setReview(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            disabled={
-              !review ||
-              busyId !== null ||
-              review.profileUid !== data.profileUid
-            }
-            onClick={() => {
-              if (review)
-                void updateScriptAuthorization(
-                  review.profileUid,
-                  review.module,
-                  true,
-                )
-            }}
-          >
-            Authorize this session
+          <Button onClick={() => setReview(null)}>
+            {t(
+              canRunScripts
+                ? 'settings.moduleManagement.cancel'
+                : 'settings.moduleManagement.close',
+            )}
           </Button>
+          {canRunScripts && (
+            <Button
+              variant="contained"
+              disabled={
+                !review ||
+                busyId !== null ||
+                review.profileUid !== data.profileUid
+              }
+              onClick={() => {
+                if (review)
+                  void updateScriptAuthorization(
+                    review.profileUid,
+                    review.module,
+                    true,
+                  )
+              }}
+            >
+              {t('settings.moduleManagement.authorize')}
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
     </Card>

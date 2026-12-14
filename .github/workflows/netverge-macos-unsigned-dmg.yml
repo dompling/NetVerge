@@ -1,0 +1,102 @@
+name: NetVerge macOS unsigned DMG
+
+on:
+  push:
+    branches:
+      - feat/mitm-module-management-macos
+    paths:
+      - '.github/workflows/netverge-macos-unsigned-dmg.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-dmg:
+    name: Build ${{ matrix.target }} DMG
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          targets: ${{ matrix.target }}
+          components: rustfmt
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare build resources
+        run: pnpm run prebuild ${{ matrix.target }}
+
+      - name: Check frontend, formatting and native module management
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          pnpm exec biome format src/pages/module-management.tsx src/pages/mitm.tsx src/pages/_navigation-meta.ts src/pages/_navigation.tsx src/pages/navigation-meta.test.ts src/components/mitm/module-list-card.tsx src/components/mitm/module-subscription-preview.tsx src/locales/en/settings.json src/locales/zh/settings.json
+          pnpm lint
+          pnpm typecheck
+          pnpm exec vitest run src/pages/navigation-meta.test.ts src/components/mitm
+          cargo fmt --all -- --check
+          mkdir -p dist
+          test -f dist/index.html || printf '<!doctype html><title>NetVerge test</title>\n' > dist/index.html
+          cargo test --locked -p clash-verge --lib --features netverge-macos-module-test --target aarch64-apple-darwin core::mitm::module_manager
+
+      - name: Build ad-hoc signed DMG
+        env:
+          NODE_OPTIONS: '--max-old-space-size=4096'
+        run: |
+          printf '%s\n' '{"identifier":"io.github.clash-verge-rev.netverge-module-test","productName":"NetVerge Module Test","plugins":{"updater":{"endpoints":[]}},"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}' > "$RUNNER_TEMP/unsigned.json"
+          pnpm exec tauri build --target "${{ matrix.target }}" --features netverge-macos-module-test --bundles dmg --config "$RUNNER_TEMP/unsigned.json"
+
+      - name: Verify app signature inside DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg=$(find "target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          test -n "$dmg"
+          mount_point=$(mktemp -d "$RUNNER_TEMP/netverge-dmg.XXXXXX")
+          cleanup() {
+            hdiutil detach "$mount_point" -quiet || true
+            rmdir "$mount_point" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount_point"
+          app="$mount_point/NetVerge Module Test.app"
+          test -d "$app"
+          info="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = io.github.clash-verge-rev.netverge-module-test
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
+          arch=arm64
+          if [[ "${{ matrix.target }}" == x86_64-* ]]; then arch=x86_64; fi
+          lipo -verify_arch "$arch" "$app/Contents/MacOS/$executable"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/netverge-codesign.txt"
+          grep -q '^Signature=adhoc$' "$RUNNER_TEMP/netverge-codesign.txt"
+          test -f "$app/Contents/_CodeSignature/CodeResources"
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: netverge-module-test-dmg-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+

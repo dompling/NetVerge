@@ -621,13 +621,31 @@ pub(crate) fn revert_module_approval_in_dirs(
     )
 }
 
-pub(super) fn module_management_available() -> bool {
+const MACOS_MODULE_TEST: bool = cfg!(all(target_os = "macos", feature = "netverge-macos-module-test"));
+
+fn script_execution_available() -> bool {
     cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested()
+}
+
+pub(super) fn module_management_available() -> bool {
+    MACOS_MODULE_TEST || script_execution_available()
 }
 
 fn mitm_data_dir() -> Result<PathBuf> {
     ensure!(module_management_available(), "MITM module management is unavailable");
-    Ok(crate::utils::dirs::app_home_dir()?.join("netverge-mitm-dev"))
+    // The macOS test build manages local approvals without attaching a routing worker.
+    let root = crate::utils::dirs::app_home_dir()?;
+    let dir = root.join(if MACOS_MODULE_TEST {
+        "netverge-module-test"
+    } else {
+        "netverge-mitm-dev"
+    });
+    if MACOS_MODULE_TEST {
+        ensure_not_symlink_or_reparse(&root)?;
+        ensure_not_symlink_or_reparse(&dir)?;
+        ensure_not_symlink_or_reparse(&dir.join("module-approvals"))?;
+    }
+    Ok(dir)
 }
 
 /// Acquire before ACTIVE_WORKSPACE: approval commands already take these locks in this order.
@@ -635,10 +653,7 @@ pub(crate) struct WorkspaceModuleTransition(Option<parking_lot::MutexGuard<'stat
 
 impl WorkspaceModuleTransition {
     pub(crate) fn lock() -> Self {
-        Self(
-            (cfg!(all(windows, feature = "netverge-windows-test")) && super::route_runtime::requested())
-                .then(|| SCRIPT_AUTHORIZATIONS.lock()),
-        )
+        Self(module_management_available().then(|| SCRIPT_AUTHORIZATIONS.lock()))
     }
 
     pub(crate) const fn enabled(&self) -> bool {
@@ -654,10 +669,17 @@ impl WorkspaceModuleTransition {
     }
 }
 
+async fn module_hostnames() -> Result<Vec<String>> {
+    if MACOS_MODULE_TEST {
+        return Ok(Vec::new());
+    }
+    super::route_runtime::configured_hostnames().await
+}
+
 pub async fn get_profile_modules() -> Result<ProfileModulesView> {
     let mitm_dir = mitm_data_dir()?;
     let snap = active_workspace_snapshot();
-    let hosts = super::route_runtime::configured_hostnames().await?;
+    let hosts = module_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
         ensure!(
@@ -688,7 +710,7 @@ pub async fn set_module_approval(
         snap.uid.as_deref() == Some(profile_uid.as_str()),
         "active profile changed; reload modules"
     );
-    let hosts = super::route_runtime::configured_hostnames().await?;
+    let hosts = module_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
         ensure!(
@@ -734,7 +756,7 @@ pub async fn revert_module_approval(
         snap.uid.as_deref() == Some(profile_uid.as_str()),
         "active profile changed; reload modules"
     );
-    let hosts = super::route_runtime::configured_hostnames().await?;
+    let hosts = module_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
         ensure!(
@@ -768,6 +790,10 @@ pub async fn set_script_authorization(
     expected_sha256: String,
     authorized: bool,
 ) -> Result<ProfileModulesView> {
+    ensure!(
+        script_execution_available(),
+        "MITM module script execution is unavailable"
+    );
     let mitm_dir = mitm_data_dir()?;
     ensure!(valid_module_id(&module_id), "invalid module ID");
     let snap = active_workspace_snapshot();
@@ -775,7 +801,7 @@ pub async fn set_script_authorization(
         snap.uid.as_deref() == Some(profile_uid.as_str()),
         "active profile changed; reload modules"
     );
-    let hosts = super::route_runtime::configured_hostnames().await?;
+    let hosts = module_hostnames().await?;
     tokio::task::spawn_blocking(move || {
         let mut grants = SCRIPT_AUTHORIZATIONS.lock();
         ensure!(

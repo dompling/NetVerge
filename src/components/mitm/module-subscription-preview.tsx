@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { type FormEvent, useEffect, useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { previewMitmModuleSubscription } from '@/services/cmds'
 
@@ -24,70 +25,77 @@ import {
   reviewHistoryStorageKey,
   saveReviewRecord,
 } from './module-subscription-review-history'
-import { errorDetail } from './rewrite-rule-model'
 
 type Preview = Awaited<ReturnType<typeof previewMitmModuleSubscription>>
 type LoadState = { source: string } & (
   | { kind: 'idle' | 'loading' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error' }
   | { kind: 'ready'; preview: Preview }
 )
 
-const statusLabels = {
-  added: 'Added',
-  changed: 'Changed',
-  removed: 'Removed',
-} as const
-
 function PreviewResult({ preview }: { preview: Preview }) {
+  const { t } = useTranslation()
   return (
     <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
       <Typography variant="subtitle1">{`${preview.name} (${preview.version})`}</Typography>
       <Typography variant="caption">{preview.id}</Typography>
-      <Typography variant="caption">{`Manifest SHA256: ${preview.manifestSha256}`}</Typography>
+      <Typography variant="caption">
+        {t('settings.moduleManagement.manifestSha', {
+          digest: preview.manifestSha256,
+        })}
+      </Typography>
       <Typography variant="caption">
         {preview.approvedSha256
-          ? `Approved module SHA256: ${preview.approvedSha256}`
-          : 'No approved revision for this module in this profile.'}
+          ? t('settings.moduleManagement.approvedSha', {
+              digest: preview.approvedSha256,
+            })
+          : t('settings.moduleManagement.noApproved')}
       </Typography>
       {preview.proposedHostnames.length > 0 && (
         <Typography variant="body2">
-          Proposed hosts (unchanged by preview):{' '}
-          {preview.proposedHostnames.join(', ')}
+          {t('settings.moduleManagement.proposed', {
+            hosts: preview.proposedHostnames.join(', '),
+          })}
         </Typography>
       )}
       {!preview.changes.length && (
         <Typography variant="body2">
-          No rule or script definition changes.
+          {t('settings.moduleManagement.noChanges')}
         </Typography>
       )}
       {preview.changes.map((change) => (
-        <Box component="details" key={change.entry}>
-          <Box component="summary" sx={{ cursor: 'pointer' }}>
-            {`${statusLabels[change.status]}: ${change.entry}`}
-          </Box>
-          <Stack spacing={0.5} sx={{ pl: 2, pt: 0.5 }}>
+        <Accordion key={change.entry} disableGutters variant="outlined">
+          <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+            {t('settings.moduleManagement.changeEntry', {
+              status: t(`settings.moduleManagement.${change.status}`),
+              entry: change.entry,
+            })}
+          </AccordionSummary>
+          <AccordionDetails>
             {change.fields.map((field) => (
               <Typography key={field.name} variant="body2">
                 {field.name}: {field.approved ?? '—'} → {field.candidate ?? '—'}
               </Typography>
             ))}
-          </Stack>
-        </Box>
+          </AccordionDetails>
+        </Accordion>
       ))}
       {preview.unverifiedAssets.length > 0 && (
         <Alert severity="warning">
-          Referenced files were not downloaded. Their contents have not been
-          compared.
+          {t('settings.moduleManagement.unverified')}
         </Alert>
       )}
       {preview.unverifiedAssets.map((asset) => (
         <Stack key={asset.entry} spacing={0}>
-          <Typography variant="body2">{`Not downloaded: ${asset.path}`}</Typography>
+          <Typography variant="body2">
+            {t('settings.moduleManagement.notDownloaded', { path: asset.path })}
+          </Typography>
           <Typography variant="caption">
             {asset.entry}
             {asset.approvedSha256 &&
-              ` · Previously approved content: ${asset.approvedSha256}`}
+              t('settings.moduleManagement.previousContent', {
+                digest: asset.approvedSha256,
+              })}
           </Typography>
         </Stack>
       ))}
@@ -99,12 +107,7 @@ type HistoryState =
   | { kind: 'loaded'; records: ReturnType<typeof readReviewHistory> }
   | { kind: 'unreadable' }
 
-function reviewBaselineLabel(
-  digest: string | null,
-  baselines: ReadonlySet<string>,
-) {
-  if (digest === null) return 'No approved baseline'
-
+function reviewBaselinePrefix(digest: string, baselines: ReadonlySet<string>) {
   let length = 8
   for (const other of baselines) {
     if (other === digest) continue
@@ -116,14 +119,18 @@ function reviewBaselineLabel(
     }
   }
   const shortDigest = digest.slice(0, length)
-  return `Baseline: ${shortDigest}${length < digest.length ? '…' : ''}`
+  return `${shortDigest}${length < digest.length ? '…' : ''}`
 }
 
 function ReviewHistory({ history }: { history: HistoryState }) {
+  const { t } = useTranslation()
+  const { i18n } = useTranslation()
   const historyId = useId()
   if (history.kind === 'unreadable') {
     return (
-      <Alert severity="error">Local review history could not be loaded.</Alert>
+      <Alert severity="error">
+        {t('settings.moduleManagement.historyError')}
+      </Alert>
     )
   }
 
@@ -134,17 +141,19 @@ function ReviewHistory({ history }: { history: HistoryState }) {
   }
   return (
     <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
-      <Typography variant="subtitle2">Saved review records</Typography>
-      <Typography variant="caption">
-        Historical comparisons only. Saving a record does not approve or apply a
-        revision.
+      <Typography variant="subtitle2">
+        {t('settings.moduleManagement.savedRecords')}
       </Typography>
       <Typography variant="caption">
-        This view shows the current profile. All profiles share the latest{' '}
-        {reviewHistoryLimit} saved records.
+        {t('settings.moduleManagement.historyOnly')}
+      </Typography>
+      <Typography variant="caption">
+        {t('settings.moduleManagement.historyLimit', {
+          count: reviewHistoryLimit,
+        })}
       </Typography>
       {records.length === 0 && (
-        <Typography>No saved reviews for this profile.</Typography>
+        <Typography>{t('settings.moduleManagement.noReviews')}</Typography>
       )}
       {records.map((record, index) => (
         <Accordion
@@ -158,21 +167,41 @@ function ReviewHistory({ history }: { history: HistoryState }) {
             expandIcon={<ExpandMoreIcon />}
           >
             <span>
-              {record.version ?? 'Version label not saved'} ·{' '}
-              {new Date(record.savedAt).toLocaleString()} ·{' '}
-              {reviewBaselineLabel(record.approvedSha256, baselines)}
+              {record.version ?? t('settings.moduleManagement.noVersion')} ·{' '}
+              {new Date(record.savedAt).toLocaleString(
+                i18n.resolvedLanguage === 'zh' ? 'zh-CN' : undefined,
+              )}{' '}
+              ·{' '}
+              {record.approvedSha256 === null
+                ? t('settings.moduleManagement.noBaseline')
+                : t('settings.moduleManagement.baseline', {
+                    digest: reviewBaselinePrefix(
+                      record.approvedSha256,
+                      baselines,
+                    ),
+                  })}
             </span>
           </AccordionSummary>
           <AccordionDetails>
             <Stack spacing={0.5}>
-              <Typography variant="caption">{`Manifest SHA256: ${record.manifestSha256}`}</Typography>
               <Typography variant="caption">
-                {record.approvedSha256
-                  ? `Baseline at review time: ${record.approvedSha256}`
-                  : 'No approved baseline at review time.'}
+                {t('settings.moduleManagement.manifestSha', {
+                  digest: record.manifestSha256,
+                })}
               </Typography>
               <Typography variant="caption">
-                {`Added: ${record.added} · Changed: ${record.changed} · Removed: ${record.removed}`}
+                {record.approvedSha256
+                  ? t('settings.moduleManagement.historicalBaseline', {
+                      digest: record.approvedSha256,
+                    })
+                  : t('settings.moduleManagement.noHistoricalBaseline')}
+              </Typography>
+              <Typography variant="caption">
+                {t('settings.moduleManagement.changeCounts', {
+                  added: record.added,
+                  changed: record.changed,
+                  removed: record.removed,
+                })}
               </Typography>
             </Stack>
           </AccordionDetails>
@@ -220,15 +249,18 @@ function HistoryDialog({
   profileUid: string
   close: () => void
 }) {
+  const { t } = useTranslation()
   const [history] = useReviewHistory(profileUid)
   return (
     <Dialog open onClose={close} fullWidth maxWidth="md">
-      <DialogTitle>Module subscription review history</DialogTitle>
+      <DialogTitle>{t('settings.moduleManagement.historyTitle')}</DialogTitle>
       <DialogContent>
         <ReviewHistory history={history} />
       </DialogContent>
       <DialogActions>
-        <Button onClick={close}>Close review history</Button>
+        <Button onClick={close}>
+          {t('settings.moduleManagement.closeHistory')}
+        </Button>
       </DialogActions>
     </Dialog>
   )
@@ -239,11 +271,12 @@ export function ModuleSubscriptionHistoryButton({
 }: {
   profileUid: string
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
     <>
       <Button size="small" variant="outlined" onClick={() => setOpen(true)}>
-        Review history
+        {t('settings.moduleManagement.history')}
       </Button>
       {open && (
         <HistoryDialog profileUid={profileUid} close={() => setOpen(false)} />
@@ -259,6 +292,7 @@ function PreviewDialog({
   profileUid: string
   close: () => void
 }) {
+  const { t } = useTranslation()
   const [state, setState] = useState<LoadState>({ kind: 'idle', source: '' })
   const [history, setHistory] = useReviewHistory(profileUid)
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>(
@@ -294,8 +328,8 @@ function PreviewDialog({
         source.trim(),
       )
       setState({ kind: 'ready', source, preview })
-    } catch (error) {
-      setState({ kind: 'error', source, message: errorDetail(error) })
+    } catch {
+      setState({ kind: 'error', source })
     }
   }
 
@@ -308,7 +342,7 @@ function PreviewDialog({
       aria-labelledby="module-subscription-title"
     >
       <DialogTitle id="module-subscription-title">
-        Module subscription preview
+        {t('settings.moduleManagement.previewTitle')}
       </DialogTitle>
       <DialogContent>
         <Box
@@ -318,12 +352,10 @@ function PreviewDialog({
         >
           <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
-              Fetch one public HTTPS manifest directly (without a proxy) and
-              compare it with this profile’s approved revision. Nothing is
-              installed, enabled or executed.
+              {t('settings.moduleManagement.previewHelp')}
             </Typography>
             <TextField
-              label="HTTPS manifest URL"
+              label={t('settings.moduleManagement.manifestUrl')}
               type="url"
               value={source}
               disabled={busy}
@@ -336,25 +368,26 @@ function PreviewDialog({
               fullWidth
             />
             {state.kind === 'error' && (
-              <Alert severity="error">{state.message}</Alert>
+              <Alert severity="error">
+                {t('settings.moduleManagement.previewError')}
+              </Alert>
             )}
             {state.kind === 'ready' && (
               <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
                 <PreviewResult preview={state.preview} />
                 <Button type="button" onClick={saveHistory}>
-                  Save review record
+                  {t('settings.moduleManagement.saveRecord')}
                 </Button>
               </Stack>
             )}
             {saveStatus === 'saved' && (
               <Alert severity="success" role="status">
-                Review record saved locally. No revision was approved or
-                applied.
+                {t('settings.moduleManagement.saved')}
               </Alert>
             )}
             {saveStatus === 'error' && (
               <Alert severity="error">
-                Local review record could not be saved.
+                {t('settings.moduleManagement.saveError')}
               </Alert>
             )}
             <ReviewHistory history={history} />
@@ -363,7 +396,7 @@ function PreviewDialog({
       </DialogContent>
       <DialogActions>
         <Button type="button" onClick={close}>
-          Close preview
+          {t('settings.moduleManagement.closePreview')}
         </Button>
         <Button
           type="submit"
@@ -371,7 +404,9 @@ function PreviewDialog({
           variant="contained"
           disabled={busy || !source.trim()}
         >
-          {busy ? 'Fetching…' : 'Fetch preview'}
+          {busy
+            ? t('settings.moduleManagement.fetching')
+            : t('settings.moduleManagement.fetch')}
         </Button>
       </DialogActions>
     </Dialog>
@@ -383,11 +418,12 @@ export function ModuleSubscriptionPreviewButton({
 }: {
   profileUid: string
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
     <>
       <Button size="small" variant="outlined" onClick={() => setOpen(true)}>
-        Preview subscription
+        {t('settings.moduleManagement.preview')}
       </Button>
       {open && (
         <PreviewDialog

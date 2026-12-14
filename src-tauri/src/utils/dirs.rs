@@ -13,12 +13,23 @@ pub static APP_ID: &str = crate::windows_package::TEST_ID;
 #[cfg(all(windows, feature = "netverge-windows-test"))]
 pub static BACKUP_DIR: &str = "netverge-mitm-test-backup";
 
-#[cfg(all(not(debug_assertions), not(all(windows, feature = "netverge-windows-test"))))]
+#[cfg(all(target_os = "macos", feature = "netverge-macos-module-test"))]
+pub static APP_ID: &str = "io.github.clash-verge-rev.netverge-module-test";
+
+#[cfg(all(
+    not(debug_assertions),
+    not(all(windows, feature = "netverge-windows-test")),
+    not(all(target_os = "macos", feature = "netverge-macos-module-test"))
+))]
 pub static APP_ID: &str = "io.github.clash-verge-rev.clash-verge-rev";
 #[cfg(all(not(debug_assertions), not(all(windows, feature = "netverge-windows-test"))))]
 pub static BACKUP_DIR: &str = "clash-verge-rev-backup";
 
-#[cfg(all(debug_assertions, not(all(windows, feature = "netverge-windows-test"))))]
+#[cfg(all(
+    debug_assertions,
+    not(all(windows, feature = "netverge-windows-test")),
+    not(all(target_os = "macos", feature = "netverge-macos-module-test"))
+))]
 pub static APP_ID: &str = "io.github.clash-verge-rev.clash-verge-rev.dev";
 #[cfg(all(debug_assertions, not(all(windows, feature = "netverge-windows-test"))))]
 pub static BACKUP_DIR: &str = "clash-verge-rev-backup-dev";
