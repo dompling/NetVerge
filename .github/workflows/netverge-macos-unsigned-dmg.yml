@@ -1,0 +1,87 @@
+name: NetVerge macOS unsigned DMG
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    name: Build ${{ matrix.target }} DMG
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          targets: ${{ matrix.target }}
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare build resources
+        run: pnpm run prebuild ${{ matrix.target }}
+
+      - name: Build DMG
+        env:
+          NODE_OPTIONS: '--max-old-space-size=4096'
+        run: |
+          printf '%s\n' '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/unsigned.json"
+          pnpm exec tauri build --target "${{ matrix.target }}" --bundles dmg --config "$RUNNER_TEMP/unsigned.json"
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-dmg-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  publish-test-release:
+    name: Publish macOS test Release
+    needs: build-dmg
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download DMGs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: macos-dmg-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Confirm both DMGs were downloaded
+        run: |
+          test "$(find release-assets -maxdepth 1 -type f -name '*.dmg' | wc -l | tr -d ' ')" -eq 2
+          find release-assets -maxdepth 1 -type f -name '*.dmg' -print
+
+      - name: Create prerelease
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: macos-test-1762c6d
+          target_commitish: ${{ github.sha }}
+          name: NetVerge macOS test build (1762c6d, unsigned)
+          body: Ad-hoc signed test build for local macOS validation.
+          files: release-assets/*.dmg
+          fail_on_unmatched_files: true
+          prerelease: true
+          make_latest: false
