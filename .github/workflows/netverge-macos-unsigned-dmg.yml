@@ -74,20 +74,34 @@ jobs:
           dmg=$(find "target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)
           test -n "$dmg"
           mount_point=$(mktemp -d "$RUNNER_TEMP/netverge-dmg.XXXXXX")
+          app="$mount_point/NetVerge Module Test.app"
+          executable=
+          arch=arm64
+          if [[ "${{ matrix.target }}" == x86_64-* ]]; then arch=x86_64; fi
           cleanup() {
+            local status=$?
+            if (( status != 0 )); then
+              echo '::group::DMG verification diagnostics'
+              ls -la "$mount_point" "$app/Contents" "$app/Contents/MacOS" 2>&1 || true
+              if [[ -n "$executable" ]]; then
+                lipo "$app/Contents/MacOS/$executable" -detailed_info 2>&1 || true
+                lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch" 2>&1 || true
+              fi
+              codesign --verify --deep --strict --verbose=4 "$app" 2>&1 || true
+              codesign -dv --verbose=4 "$app" 2>&1 || true
+              echo '::endgroup::'
+            fi
             hdiutil detach "$mount_point" -quiet || true
             rmdir "$mount_point" 2>/dev/null || true
+            exit "$status"
           }
           trap cleanup EXIT
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount_point"
-          app="$mount_point/NetVerge Module Test.app"
           test -d "$app"
           info="$app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = io.github.clash-verge-rev.netverge-module-test
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
-          arch=arm64
-          if [[ "${{ matrix.target }}" == x86_64-* ]]; then arch=x86_64; fi
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/$executable"
+          lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/netverge-codesign.txt"
           grep -q '^Signature=adhoc$' "$RUNNER_TEMP/netverge-codesign.txt"
